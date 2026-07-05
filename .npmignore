@@ -5,3 +5,5 @@ node_modules
 CODEBASE.md
 architecture.html
 package-lock.json
+src/go-ast-parser
+src/go-ast-parser.exe

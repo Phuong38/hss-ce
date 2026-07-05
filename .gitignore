@@ -12,4 +12,6 @@ yarn-error.log*
 
 # OS metadata
 .DS_Store
-Thumbs.db
+# Compiled binaries
+src/go-ast-parser
+src/go-ast-parser.exe

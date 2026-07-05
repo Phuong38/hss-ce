@@ -2,6 +2,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parse as babelParse } from '@babel/parser';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 
 function getLineNumber(content, index) {
@@ -72,7 +75,16 @@ export function parseFile(filePath) {
       parsePython(content, symbols, imports);
     }
   } else if (ext === '.go') {
-    parseGo(content, symbols, imports);
+    const astResult = parseGoAST(filePath);
+    if (astResult) {
+      symbols.push(...astResult.symbols);
+      imports.push(...astResult.imports);
+      if (astResult.summary) {
+        summary = astResult.summary;
+      }
+    } else {
+      parseGo(content, symbols, imports);
+    }
   } else if (ext === '.rs') {
     parseRust(content, symbols, imports);
   }
@@ -999,5 +1011,45 @@ function parsePythonAST(filePath) {
     return null;
   }
 }
+
+function parseGoAST(filePath) {
+  try {
+    const isWindows = process.platform === 'win32';
+    const binaryName = isWindows ? 'go-ast-parser.exe' : 'go-ast-parser';
+    const binaryPath = path.join(__dirname, binaryName);
+    const sourcePath = path.join(__dirname, 'go-parser.go');
+
+    // 1. Auto-compile if binary is missing
+    if (!fs.existsSync(binaryPath)) {
+      if (fs.existsSync(sourcePath)) {
+        try {
+          execFileSync('go', ['build', '-o', binaryPath, sourcePath], { stdio: 'ignore', timeout: 15000 });
+        } catch (compileErr) {
+          return null;
+        }
+      } else {
+        return null;
+      }
+    }
+
+    // 2. Run the compiled Go AST parser binary
+    if (fs.existsSync(binaryPath)) {
+      const output = execFileSync(binaryPath, [filePath], {
+        encoding: 'utf-8',
+        stdio: ['pipe', 'pipe', 'ignore'],
+        timeout: 10000
+      });
+      const parsed = JSON.parse(output.trim());
+      if (parsed.error) {
+        return null;
+      }
+      return parsed;
+    }
+  } catch (err) {
+    return null;
+  }
+  return null;
+}
+
 
 
