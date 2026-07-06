@@ -372,6 +372,84 @@ export async function runMcpServer(dbPath, rootDir) {
             type: 'object',
             properties: {}
           }
+        },
+        {
+          name: 'get_plan',
+          description: 'Retrieve the current agent persistent plan (checklist, goal, active files, and notes).',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'update_plan',
+          description: 'Update the agent persistent plan (checklist, goal, active files, and notes).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              goal: {
+                type: 'string',
+                description: 'The overall high-level goal of the agent session'
+              },
+              checklist: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    text: { type: 'string' },
+                    status: { type: 'string', enum: ['pending', 'completed'] }
+                  },
+                  required: ['text', 'status']
+                },
+                description: 'Checklist of tasks to achieve the goal'
+              },
+              activeFiles: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'List of paths of files currently active or focused'
+              },
+              notes: {
+                type: 'string',
+                description: 'Detailed session notes or plans'
+              }
+            }
+          }
+        },
+        {
+          name: 'add_memory',
+          description: 'Store key-value memory/insights for the codebase (retained across agent restarts).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              key: {
+                type: 'string',
+                description: 'Unique key identifier for this memory insight'
+              },
+              value: {
+                type: 'string',
+                description: 'The memory content/description/insights'
+              },
+              tags: {
+                type: 'array',
+                items: { type: 'string' },
+                description: 'Optional tags to group or label this memory'
+              }
+            },
+            required: ['key', 'value']
+          }
+        },
+        {
+          name: 'get_memory',
+          description: 'Retrieve key-value memory/insights for the codebase.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              key: {
+                type: 'string',
+                description: 'The specific key to retrieve. If omitted, returns all memories.'
+              }
+            }
+          }
         }
       ]
     };
@@ -1240,6 +1318,85 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
               }
             ]
           };
+        }
+
+        case 'get_plan': {
+          const plan = db.getPlan();
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(plan || { goal: '', checklist: [], activeFiles: [], notes: '' }, null, 2)
+              }
+            ]
+          };
+        }
+
+        case 'update_plan': {
+          const goal = args?.goal;
+          const checklist = args?.checklist;
+          const activeFiles = args?.activeFiles;
+          const notes = args?.notes;
+
+          const plan = db.getPlan() || { goal: '', checklist: [], activeFiles: [], notes: '' };
+
+          if (goal !== undefined) plan.goal = goal;
+          if (checklist !== undefined) plan.checklist = checklist;
+          if (activeFiles !== undefined) plan.activeFiles = activeFiles;
+          if (notes !== undefined) plan.notes = notes;
+
+          db.savePlan(plan.goal, plan.checklist, plan.activeFiles, plan.notes);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Agent plan updated successfully. Current plan:\n${JSON.stringify(plan, null, 2)}`
+              }
+            ]
+          };
+        }
+
+        case 'add_memory': {
+          const key = args?.key;
+          const value = args?.value;
+          const tags = args?.tags || [];
+          if (!key || !value) {
+            throw new Error('Both "key" and "value" parameters are required');
+          }
+          db.saveMemory(key, value, tags);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Successfully saved memory insight for key "${key}".`
+              }
+            ]
+          };
+        }
+
+        case 'get_memory': {
+          const key = args?.key;
+          if (key) {
+            const mem = db.getMemory(key);
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(mem || null, null, 2)
+                }
+              ]
+            };
+          } else {
+            const allMems = db.getAllMemories();
+            return {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify(allMems, null, 2)
+                }
+              ]
+            };
+          }
         }
 
         default:

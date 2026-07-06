@@ -1158,6 +1158,12 @@ node src/cli.js mcp .
       const db = new CodeDatabase(dbPath);
       let map = db.getSkeletonMap();
 
+      let finalActiveFiles = activeFiles || [];
+      const plan = db.getPlan();
+      if (plan && plan.activeFiles && plan.activeFiles.length > 0) {
+        finalActiveFiles = Array.from(new Set([...finalActiveFiles, ...plan.activeFiles]));
+      }
+
       if (sortOption === 'path') {
         map.sort((a, b) => a.path.localeCompare(b.path));
       } else {
@@ -1212,7 +1218,6 @@ node src/cli.js mcp .
         skeletonFiles.push({ file, content });
       }
 
-      // Estimate tokens for header/stats
       // Estimate tokens for header/stats (static header to support KV-Cache caching)
       let headerAndStats = '';
       if (packFormat === 'markdown') {
@@ -1240,7 +1245,7 @@ node src/cli.js mcp .
         const nonActiveFilesList = [];
 
         for (const item of skeletonFiles) {
-          const isActive = activeFiles && activeFiles.includes(item.file.path);
+          const isActive = finalActiveFiles && finalActiveFiles.includes(item.file.path);
           if (isActive) {
             activeFilesList.push(item);
           } else {
@@ -1305,6 +1310,32 @@ node src/cli.js mcp .
         }
       }
 
+      // Build agent plan block
+      let planBlock = '';
+      if (plan) {
+        if (packFormat === 'markdown') {
+          planBlock = `\n## 4. Agent Plan & Session Memory\n` +
+            `* **Goal:** ${plan.goal || 'No goal set.'}\n` +
+            `* **Checklist:**\n` +
+            (plan.checklist.length > 0
+              ? plan.checklist.map((t, idx) => `  - [${t.status === 'completed' ? 'x' : ' '}] ${t.text}`).join('\n') + '\n'
+              : `  *No checklist tasks.*\n`) +
+            `* **Active Files:** ${plan.activeFiles.length > 0 ? plan.activeFiles.join(', ') : 'None'}\n` +
+            `* **Notes:**\n${plan.notes || 'No notes.'}\n\n`;
+        } else {
+          planBlock = `\n  <agent_plan>\n` +
+            `    <goal>${plan.goal || ''}</goal>\n` +
+            `    <checklist>\n` +
+            plan.checklist.map(t => `      <task status="${t.status}">${t.text}</task>`).join('\n') + '\n' +
+            `    </checklist>\n` +
+            `    <active_files>\n` +
+            plan.activeFiles.map(f => `      <file>${f}</file>`).join('\n') + '\n' +
+            `    </active_files>\n` +
+            `    <notes>${plan.notes || ''}</notes>\n` +
+            `  </agent_plan>\n\n`;
+        }
+      }
+
       // 3. Assemble final output
       let packedOutput = headerAndStats + skeletonBlocks;
 
@@ -1323,9 +1354,15 @@ node src/cli.js mcp .
           packedOutput += fullContentActive.join('');
         }
 
-        packedOutput += `## 4. System Stats\n` +
+        let statsNum = 4;
+        if (planBlock) {
+          packedOutput += planBlock;
+          statsNum = 5;
+        }
+
+        packedOutput += `## ${statsNum}. System Stats\n` +
           `* Total Files: ${skeletonFiles.length}\n` +
-          `* Active Files: ${activeFiles ? activeFiles.length : 0}\n` +
+          `* Active Files: ${finalActiveFiles ? finalActiveFiles.length : 0}\n` +
           `* Token Budget: ${tokenBudget} tokens\n`;
       } else {
         packedOutput += `  </codebase_skeleton_map>\n\n` +
@@ -1335,9 +1372,10 @@ node src/cli.js mcp .
           `  <active_file_contents>\n` +
           (fullContentActive.length > 0 ? fullContentActive.join('') : '') +
           `  </active_file_contents>\n\n` +
+          (planBlock ? planBlock : '') +
           `  <system_stats>\n` +
           `    <total_files>${skeletonFiles.length}</total_files>\n` +
-          `    <active_files>${activeFiles ? activeFiles.length : 0}</active_files>\n` +
+          `    <active_files>${finalActiveFiles ? finalActiveFiles.length : 0}</active_files>\n` +
           `    <budget>${tokenBudget}</budget>\n` +
           `  </system_stats>\n` +
           `</hss_ce_context_pack>\n`;
@@ -1442,6 +1480,125 @@ node src/cli.js mcp .
           console.log(`\n...and ${results.length - 100} more occurrences.`);
         }
       }
+      break;
+    }
+
+    case 'plan-init': {
+      const db = new CodeDatabase(dbPath);
+      let existing = db.getPlan();
+      if (!existing) {
+        // Try reading plan.json if it exists
+        const planFile = path.join(hssDir, 'plan.json');
+        if (fs.existsSync(planFile)) {
+          try {
+            const data = JSON.parse(fs.readFileSync(planFile, 'utf-8'));
+            db.savePlan(data.goal, data.checklist, data.activeFiles, data.notes);
+            existing = db.getPlan();
+          } catch (_) {}
+        }
+      }
+      if (!existing) {
+        db.savePlan('Evolve HSS-CE codebase context engine', [], [], '');
+        console.log(`✅ Initialized new agent plan at ${dbPath} and .hss-ce/plan.json`);
+      } else {
+        console.log(`ℹ️ Plan already exists at ${dbPath}`);
+      }
+      break;
+    }
+
+    case 'plan-status': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index/Database not found at: ${dbPath}. Run "index" or "plan-init" first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath);
+      const plan = db.getPlan();
+      if (!plan) {
+        console.log('No plan initialized. Run "plan-init" first.');
+        break;
+      }
+      console.log(`\n=== HSS-CE AGENT PLANNING STATUS ===`);
+      console.log(`Goal: ${plan.goal || '(None)'}`);
+      console.log(`\nChecklist:`);
+      if (plan.checklist.length === 0) {
+        console.log(`  (Empty checklist)`);
+      } else {
+        plan.checklist.forEach((t, i) => {
+          const check = t.status === 'completed' ? '✓' : ' ';
+          console.log(`  [${check}] ${i + 1}. ${t.text}`);
+        });
+      }
+      console.log(`\nActive Files:`);
+      if (plan.activeFiles.length === 0) {
+        console.log(`  (None)`);
+      } else {
+        plan.activeFiles.forEach(f => console.log(`  * ${f}`));
+      }
+      console.log(`\nNotes:`);
+      console.log(plan.notes || '(None)');
+      break;
+    }
+
+    case 'plan-update': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index/Database not found at: ${dbPath}. Run "index" or "plan-init" first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath);
+      let plan = db.getPlan() || { goal: '', checklist: [], activeFiles: [], notes: '' };
+
+      const goalFlag = args.find(a => a.startsWith('--goal='));
+      const checklistFlag = args.find(a => a.startsWith('--checklist='));
+      const activeFilesFlag = args.find(a => a.startsWith('--active-files='));
+      const notesFlag = args.find(a => a.startsWith('--notes='));
+      const addTaskFlag = args.find(a => a.startsWith('--add-task='));
+      const completeTaskFlag = args.find(a => a.startsWith('--complete-task='));
+      const removeTaskFlag = args.find(a => a.startsWith('--remove-task='));
+
+      if (goalFlag) {
+        plan.goal = goalFlag.split('=')[1];
+      }
+      if (checklistFlag) {
+        const val = checklistFlag.split('=')[1];
+        try {
+          plan.checklist = JSON.parse(val);
+        } catch (_) {
+          // Fallback to comma-separated list
+          plan.checklist = val.split(',').map(text => ({ text, status: 'pending' }));
+        }
+      }
+      if (activeFilesFlag) {
+        plan.activeFiles = activeFilesFlag.split('=')[1].split(',').map(f => f.trim()).filter(Boolean);
+      }
+      if (notesFlag) {
+        plan.notes = notesFlag.split('=')[1].replace(/\\n/g, '\n');
+      }
+      if (addTaskFlag) {
+        const taskText = addTaskFlag.split('=')[1];
+        plan.checklist.push({ text: taskText, status: 'pending' });
+      }
+      if (completeTaskFlag) {
+        const query = completeTaskFlag.split('=')[1];
+        const idx = parseInt(query, 10);
+        if (!isNaN(idx) && idx > 0 && idx <= plan.checklist.length) {
+          plan.checklist[idx - 1].status = 'completed';
+        } else {
+          const task = plan.checklist.find(t => t.text.toLowerCase().includes(query.toLowerCase()));
+          if (task) task.status = 'completed';
+        }
+      }
+      if (removeTaskFlag) {
+        const query = removeTaskFlag.split('=')[1];
+        const idx = parseInt(query, 10);
+        if (!isNaN(idx) && idx > 0 && idx <= plan.checklist.length) {
+          plan.checklist.splice(idx - 1, 1);
+        } else {
+          plan.checklist = plan.checklist.filter(t => !t.text.toLowerCase().includes(query.toLowerCase()));
+        }
+      }
+
+      db.savePlan(plan.goal, plan.checklist, plan.activeFiles, plan.notes);
+      console.log(`✅ Plan updated successfully.`);
       break;
     }
 
@@ -1603,6 +1760,10 @@ Commands:
   audit <path>             Scan codebase for security vulnerabilities, secrets, and dependency issues.
   impact <path> <target>   Analyze recursive change impact blast radius for a file or symbol.
                            Flags: --depth=5 (maximum depth of traversal)
+  plan-init <path>         Initialize persistent agent planning session.
+  plan-status <path>       View active agent plan, checklists, and notes.
+  plan-update <path>       Update agent planning state.
+                           Flags: --goal=G, --active-files=F1,F2, --notes=N, --add-task=T, --complete-task=C, --remove-task=R
 `);
 }
 

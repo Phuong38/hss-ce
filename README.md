@@ -25,6 +25,8 @@ HSS-CE is **not** a magical AI assistant that writes code for you. It is a struc
 * **Cache-Aligned Context Packing:** Re-orders context packs to place stable components (static headers, path-sorted skeleton maps, reference files) at the beginning of the prompt, and highly dynamic variables (like system stats and token budget) at the very end. This maximizes LLM provider KV caching hits, saving up to 50%+ on prompt cost and latency.
 * **Smart JSON Crusher:** Automatically minifies, prunes, and recursively crushes generic JSON files. Slices large arrays, truncates long strings, limits large object keys, and elides deep nesting to save up to 90% of tokens on configuration and mock data files.
 * **Lazy Content Retrieval (CCR):** Exposes a `read_file_content` MCP tool so agents can receive lightweight codebase skeletons first and load full contents dynamically on-demand, enabling lossless token efficiency.
+* **Persistent Agent Planning & Session Memory:** Exposes dedicated CLI subcommands and MCP tools (`get_plan`, `update_plan`, `add_memory`, `get_memory`) to track high-level agent goals, checklists, active file focuses, and key codebase insights across agent restarts.
+This persistent context is automatically packed into LLM context builders.
 
 ### 3. Current Limitations & What It is Not
 * **Hybrid AST-Regex Parsing Engine:** HSS-CE uses high-performance syntax parsers (Babel for JS/TS, Python AST module for Python) to resolve symbols, imports, and metadata accurately, alongside dedicated language-specific parsers for **Go** (functions, structs, interfaces, imports) and **Rust** (functions, structs, traits, imports). For other unsupported languages, it falls back to lightweight regex-based heuristic parsing. This balances parser speed, accuracy, and extensibility.
@@ -52,7 +54,10 @@ When you ask your agent (e.g. Claude Code or Cursor): *"Find all callers of the 
 6. Agent invokes `check_index_drift()` → HSS-CE returns drift status to verify if index matches files on disk.
 7. Agent invokes `get_change_impact(target: "src/db.js", depth: 3)` → HSS-CE recursively traces upstream imports to assess blast radius before modifying any code.
 8. Agent invokes `security_audit()` → HSS-CE performs a complete security scan of the codebase to identify dangerous APIs, secrets, and wildcard packages.
-9. The agent reads only those specific files, completing the task with 90% fewer tokens and much higher accuracy.
+9. Agent invokes `get_plan()` → HSS-CE returns the active checklist, goal, and focused active files list.
+10. Agent invokes `update_plan(checklist: [...], activeFiles: [...])` → HSS-CE updates the persistent database schema and updates `plan.json`.
+11. Agent invokes `add_memory(key: "auth_flaw", value: "JWT secret is hardcoded in dev config")` → HSS-CE stores key codebase insights that persist across session restarts.
+12. The agent reads only those specific files, completing the task with 90% fewer tokens and much higher accuracy.
 
 ---
 
@@ -127,6 +132,9 @@ If you prefer using the terminal manually, HSS-CE provides the following command
 | `hss-ce status <path>` | `hss-ce status .` | Check if index has drifted from the local files on disk (modified/missing/untracked files). |
 | `hss-ce audit <path>` | `hss-ce audit .` | Scan codebase for security vulnerabilities, hardcoded secrets, and dependency issues. Fail with exit code 1 if critical issues are found. |
 | `hss-ce impact <path> <target>` | `hss-ce impact . src/db.js` | Trace recursive change impact blast radius (importers) for a file or symbol. Add `--depth=N` flag to set max traversal depth (default 5). |
+| `hss-ce plan-init <path>` | `hss-ce plan-init .` | Initialize persistent agent planning session. |
+| `hss-ce plan-status <path>` | `hss-ce plan-status .` | View active agent plan, checklists, and notes. |
+| `hss-ce plan-update <path>` | `hss-ce plan-update . --goal="Evolve HSS-CE"` | Update agent planning state. Supports flags `--goal`, `--checklist`, `--active-files`, `--notes`, `--add-task`, `--complete-task`, `--remove-task`. |
 
 ## HSS-CE vs. 2026 Context & Agent Landscapes
 
@@ -158,6 +166,8 @@ As of mid-2026, the AI agent ecosystem has evolved significantly. Below is a com
     *   *Goal:* Add a local file watcher using `chokidar` to automatically sync SQLite `.hss-ce/graph.db` on file change events.
 *   **Phase 4: Smart JSON Crusher (Completed)**
     *   *Goal:* Recursively prune, slice, and compress nested JSON objects, arrays, and long strings under token budget constraints to save up to 90% of tokens on configuration and mock data files.
+*   **Phase 5: Persistent Agent Planning & Session Memory (Completed)**
+    *   *Goal:* Implement persistent SQLite database schemas and files for active planning state, checklists, and key-value memories to retain critical codebase context across agent runs.
 
 ---
 

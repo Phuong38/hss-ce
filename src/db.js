@@ -84,6 +84,26 @@ export class CodeDatabase {
       );
     `);
 
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_plan (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        goal TEXT,
+        checklist TEXT,
+        active_files TEXT,
+        notes TEXT,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_memory (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        tags TEXT,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+
     // Create indexes for fast queries
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_symbols_file_path ON symbols(file_path);`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);`);
@@ -385,5 +405,112 @@ export class CodeDatabase {
       startFiles,
       impactedFiles
     };
+  }
+
+  getPlan() {
+    try {
+      const stmt = this.db.prepare('SELECT * FROM agent_plan WHERE id = 1;');
+      const rows = stmt.all();
+      if (rows.length === 0) return null;
+      const plan = rows[0];
+      return {
+        goal: plan.goal || '',
+        checklist: plan.checklist ? JSON.parse(plan.checklist) : [],
+        activeFiles: plan.active_files ? JSON.parse(plan.active_files) : [],
+        notes: plan.notes || '',
+        updatedAt: plan.updated_at
+      };
+    } catch (err) {
+      console.error('Failed to get plan:', err.message);
+      return null;
+    }
+  }
+
+  savePlan(goal, checklist, activeFiles, notes) {
+    const now = Date.now();
+    const checklistStr = JSON.stringify(checklist || []);
+    const activeFilesStr = JSON.stringify(activeFiles || []);
+    const stmt = this.db.prepare(`
+      INSERT INTO agent_plan (id, goal, checklist, active_files, notes, updated_at)
+      VALUES (1, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        goal = excluded.goal,
+        checklist = excluded.checklist,
+        active_files = excluded.active_files,
+        notes = excluded.notes,
+        updated_at = excluded.updated_at;
+    `);
+    stmt.run(goal || '', checklistStr, activeFilesStr, notes || '', now);
+
+    // Sync to file
+    try {
+      const planFile = path.join(path.dirname(this.dbPath), 'plan.json');
+      fs.writeFileSync(planFile, JSON.stringify({
+        goal: goal || '',
+        checklist: checklist || [],
+        activeFiles: activeFiles || [],
+        notes: notes || '',
+        updatedAt: now
+      }, null, 2), 'utf-8');
+    } catch (err) {
+      console.error('Failed to sync plan to file:', err.message);
+    }
+  }
+
+  getMemory(key) {
+    try {
+      const stmt = this.db.prepare('SELECT * FROM agent_memory WHERE key = ?;');
+      const rows = stmt.all(key);
+      if (rows.length === 0) return null;
+      const mem = rows[0];
+      return {
+        key: mem.key,
+        value: mem.value,
+        tags: mem.tags ? JSON.parse(mem.tags) : [],
+        updatedAt: mem.updated_at
+      };
+    } catch (err) {
+      console.error('Failed to get memory:', err.message);
+      return null;
+    }
+  }
+
+  getAllMemories() {
+    try {
+      const stmt = this.db.prepare('SELECT * FROM agent_memory;');
+      const rows = stmt.all();
+      return rows.map(mem => ({
+        key: mem.key,
+        value: mem.value,
+        tags: mem.tags ? JSON.parse(mem.tags) : [],
+        updatedAt: mem.updated_at
+      }));
+    } catch (err) {
+      console.error('Failed to get all memory:', err.message);
+      return [];
+    }
+  }
+
+  saveMemory(key, value, tags = []) {
+    const now = Date.now();
+    const tagsStr = JSON.stringify(tags || []);
+    const stmt = this.db.prepare(`
+      INSERT INTO agent_memory (key, value, tags, updated_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(key) DO UPDATE SET
+        value = excluded.value,
+        tags = excluded.tags,
+        updated_at = excluded.updated_at;
+    `);
+    stmt.run(key, value, tagsStr, now);
+  }
+
+  deleteMemory(key) {
+    try {
+      const stmt = this.db.prepare('DELETE FROM agent_memory WHERE key = ?;');
+      stmt.run(key);
+    } catch (err) {
+      console.error('Failed to delete memory:', err.message);
+    }
   }
 }
