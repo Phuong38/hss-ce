@@ -1,0 +1,19 @@
+{
+  "riva": {
+    "cold_index_ms": 480000,
+    "measured_riva_indexer_ms": 10688,
+    "measured_riva_indexer_seconds": 10.688,
+    "measured_riva_indexer_files": 2725,
+    "measured_riva_indexer_chunks": 4759,
+    "measured_riva_indexer_at": "2026-07-06T09:52:43Z",
+    "measured_riva_graph_ms": 248878,
+    "measured_riva_graph_seconds": 248.878,
+    "measured_riva_graph_at": "2026-07-06T09:58:04Z",
+    "measured_legacy_combined_ms": 259566,
+    "measured_hss_ce_ms": 4402,
+    "measured_hss_ce_files": 471,
+    "measured_hss_ce_at": "2026-07-06T09:48:00Z",
+    "source": "measured 2026-07-06 on docs/codebase/riva (WSL2); gate uses measured_legacy_combined_ms",
+    "note": "riva-indexer 10.7s + riva-graph 248.9s = 259.6s combined. 480000ms estimate was conservative vs ~4.3min measured. HSS-CE 4.4s indexes 471 files (ignore rules); legacy indexer 2725 files."
+  }
+}

@@ -2,6 +2,8 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parse as babelParse } from '@babel/parser';
 import { execFileSync } from 'node:child_process';
+import { isTreeSitterExtension } from './tree-sitter-manifest.js';
+import { parseWithLazyTreeSitterSync } from './tree-sitter-parse.js';
 
 
 function getLineNumber(content, index) {
@@ -75,6 +77,12 @@ export function parseFile(filePath) {
     parseGo(content, symbols, imports);
   } else if (ext === '.rs') {
     parseRust(content, symbols, imports);
+  } else if (isTreeSitterExtension(ext)) {
+    const tsResult = parseWithLazyTreeSitterSync(content, ext);
+    if (tsResult) {
+      symbols.push(...tsResult.symbols);
+      imports.push(...tsResult.imports);
+    }
   }
 
 

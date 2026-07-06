@@ -3,6 +3,13 @@
 import { CodeDatabase } from './db.js';
 import { CodeIndexer } from './indexer.js';
 import { runMcpServer } from './mcp-server.js';
+import { loadConfig } from './config.js';
+import { runBench, runBenchCompare, compareBench } from './bench.js';
+import { createSnapshot, diffSnapshots, formatDiffMarkdown } from './snapshot.js';
+import { queryFeatureContext, formatBriefMarkdown, scoreBriefParity } from './query-feature-context.js';
+import { exportRivaContext } from './riva-export.js';
+import { exportRivaRagIndex, resolveRivaOutputDir } from './riva-rag-export.js';
+import { hybridSearch, searchSemantic } from './semantic-search.js';
 import { stripComments, generateSkeletonContent } from './parser.js';
 import { auditProject } from './auditor.js';
 import * as path from 'node:path';
@@ -303,20 +310,23 @@ if (!fs.existsSync(rootDir)) {
 // Store SQLite database in target codebase directory: .hss-ce/graph.db
 const hssDir = path.join(rootDir, '.hss-ce');
 const dbPath = path.join(hssDir, 'graph.db');
+const appConfig = loadConfig(rootDir);
 
 try {
   switch (command) {
     case 'index': {
-      const db = new CodeDatabase(dbPath);
-      const indexer = new CodeIndexer(db, rootDir);
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const indexer = new CodeIndexer(db, rootDir, appConfig);
       const forceIndex = args.includes('--force') || args.includes('-f');
-      indexer.index(forceIndex, activeFiles);
+      const gitMode = args.includes('--git');
+      const semanticMode = args.includes('--semantic');
+      await indexer.index(forceIndex, activeFiles, { git: gitMode, semantic: semanticMode });
       break;
     }
 
     case 'watch': {
-      const db = new CodeDatabase(dbPath);
-      const indexer = new CodeIndexer(db, rootDir);
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const indexer = new CodeIndexer(db, rootDir, appConfig);
       const debounceFlag = args.find(a => a.startsWith('--debounce='));
       const debounceMs = debounceFlag ? parseInt(debounceFlag.split('=')[1], 10) : 300;
       const watcher = indexer.watch({ debounceMs });
@@ -1407,6 +1417,12 @@ node src/cli.js mcp .
           }
         }
       } else {
+        const useSemantic = args.includes('--semantic');
+        if (useSemantic) {
+          const hybrid = await hybridSearch(db, query, { forceFallback: true, limit: 30 });
+          console.log(JSON.stringify(hybrid, null, 2));
+          break;
+        }
         const matchingFiles = db.searchCodeFts(query);
         for (const matched of matchingFiles) {
           const absPath = path.join(rootDir, matched.path);
@@ -1527,15 +1543,19 @@ node src/cli.js mcp .
       const depthFlag = args.find(a => a.startsWith('--depth='));
       const depth = depthFlag ? parseInt(depthFlag.split('=')[1], 10) : 5;
       
-      const db = new CodeDatabase(dbPath);
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const { ImpactCache } = await import('./impact-cache.js');
+      const cache = new ImpactCache(db, {
+        maxEntries: appConfig.performance.impact_cache_max,
+        ttlMs: appConfig.performance.impact_cache_ttl_ms
+      });
       
-      // If extraArg matches a file, let's normalize it to relative path
       let normalizedArg = extraArg;
       if (fs.existsSync(path.resolve(rootDir, extraArg))) {
         normalizedArg = path.relative(rootDir, path.resolve(rootDir, extraArg));
       }
       
-      const impactResult = db.getChangeImpact(normalizedArg, depth);
+      const impactResult = cache.getChangeImpact(normalizedArg, depth);
       
       console.log(`\n=== CHANGE IMPACT ANALYSIS FOR "${extraArg}" ===`);
       console.log(`Target Type: ${impactResult.type.toUpperCase()}`);
@@ -1563,6 +1583,259 @@ node src/cli.js mcp .
       break;
     }
 
+    case 'routes': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const methodFlag = args.find(a => a.startsWith('--method='));
+      const prefixFlag = args.find(a => a.startsWith('--prefix='));
+      const routes = db.getRoutes({
+        method: methodFlag ? methodFlag.split('=')[1] : undefined,
+        pathPrefix: prefixFlag ? prefixFlag.split('=')[1] : undefined
+      });
+      console.log(JSON.stringify(routes, null, 2));
+      break;
+    }
+
+    case 'schema': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const tables = db.getSchemaTables();
+      console.log(JSON.stringify(tables, null, 2));
+      break;
+    }
+
+    case 'screens': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const prefixFlag = args.find(a => a.startsWith('--route-prefix='));
+      const screens = db.getUiScreens({
+        routePrefix: prefixFlag ? prefixFlag.split('=')[1] : undefined
+      });
+      console.log(JSON.stringify(screens, null, 2));
+      break;
+    }
+
+    case 'docs': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const docTypeFlag = args.find(a => a.startsWith('--doc-type='));
+      const index = db.getDocIndex({
+        docType: docTypeFlag ? docTypeFlag.split('=')[1] : undefined
+      });
+      console.log(JSON.stringify(index, null, 2));
+      break;
+    }
+
+    case 'ingest-docs': {
+      const sourceDir = args.slice(1).find(a => !a.startsWith('-') && a !== targetPath);
+      if (!sourceDir) {
+        console.error('Usage: hss-ce ingest-docs <path> <external-docs-dir> [--copy-to=docs/imported]');
+        process.exit(1);
+      }
+      const copyFlag = args.find(a => a.startsWith('--copy-to='));
+      const destRel = copyFlag ? copyFlag.split('=')[1] : 'docs/imported';
+      const dest = path.join(rootDir, destRel);
+      fs.mkdirSync(dest, { recursive: true });
+      const src = path.resolve(sourceDir);
+      if (!fs.existsSync(src)) {
+        console.error(`Source not found: ${src}`);
+        process.exit(1);
+      }
+      fs.cpSync(src, dest, { recursive: true });
+      console.log(`Copied docs to ${destRel}. Run "hss-ce index ${targetPath} --force" to index.`);
+      console.log('Note: MinerU PDF parsing is optional/async — not wired in this stub.');
+      break;
+    }
+
+    case 'feature-context': {
+      const feature = args.slice(1).find(a => !a.startsWith('-') && a !== targetPath);
+      if (!feature) {
+        console.error('Usage: hss-ce feature-context <path> <feature-name> [--format=json|brief|both]');
+        process.exit(1);
+      }
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const formatFlag = args.find(a => a.startsWith('--format='));
+      const format = formatFlag ? formatFlag.split('=')[1] : 'json';
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const result = queryFeatureContext(db, feature, { includeChunks: true, includeBrief: true });
+      if (format === 'brief' && result.brief) {
+        const parity = scoreBriefParity(result.brief);
+        console.log(formatBriefMarkdown(result.brief));
+        console.log(`\n---\nParity score: ${parity.score}/${parity.max} (gate ${parity.gate_pass ? 'PASS' : 'FAIL'})`);
+      } else if (format === 'both' && result.brief) {
+        const parity = scoreBriefParity(result.brief);
+        console.log(formatBriefMarkdown(result.brief));
+        console.log('\n```json');
+        console.log(JSON.stringify({ ...result, parity }, null, 2));
+        console.log('```');
+      } else {
+        if (result.brief) result.parity = scoreBriefParity(result.brief);
+        console.log(JSON.stringify(result, null, 2));
+      }
+      break;
+    }
+
+    case 'riva-export': {
+      const feature = args.slice(1).find(a => !a.startsWith('-') && a !== targetPath);
+      if (!feature) {
+        console.error('Usage: hss-ce riva-export <path> <feature-name>');
+        process.exit(1);
+      }
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const result = exportRivaContext(db, rootDir, feature);
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+
+    case 'riva-rag-export': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const rivaRootFlag = args.find(a => a.startsWith('--riva-root='));
+      const outputFlag = args.find(a => a.startsWith('--output='));
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const outDir = resolveRivaOutputDir(rootDir, {
+        rivaRoot: rivaRootFlag ? rivaRootFlag.split('=')[1] : undefined,
+        outputDir: outputFlag ? outputFlag.split('=')[1] : undefined
+      });
+      const result = exportRivaRagIndex(db, rootDir, outDir);
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+
+    case 'manifest': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      console.log(JSON.stringify(db.getParseManifest(), null, 2));
+      break;
+    }
+
+    case 'communities': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const dirFlag = args.find(a => a.startsWith('--directory='));
+      const communities = db.getCommunities({
+        directory: dirFlag ? dirFlag.split('=')[1] : undefined
+      });
+      const enriched = communities.map((c) => ({
+        ...c,
+        members: db.getCommunityMembers(c.id)
+      }));
+      console.log(JSON.stringify(enriched, null, 2));
+      break;
+    }
+
+    case 'trace-flow': {
+      const entry = args.slice(1).find(a => !a.startsWith('-') && a !== targetPath);
+      if (!entry) {
+        console.error('Usage: hss-ce trace-flow <path> <file-or-symbol> [--direction=both|upstream|downstream] [--depth=10]');
+        process.exit(1);
+      }
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath, appConfig.performance);
+      const { traceFlow } = await import('./trace-flow.js');
+      let normalized = entry;
+      if (fs.existsSync(path.resolve(rootDir, entry))) {
+        normalized = path.relative(rootDir, path.resolve(rootDir, entry));
+      }
+      const dirFlag = args.find(a => a.startsWith('--direction='));
+      const depthFlag = args.find(a => a.startsWith('--depth='));
+      const result = traceFlow(db, normalized, {
+        direction: dirFlag ? dirFlag.split('=')[1] : 'both',
+        maxDepth: depthFlag ? parseInt(depthFlag.split('=')[1], 10) : 10
+      });
+      console.log(JSON.stringify(result, null, 2));
+      break;
+    }
+
+    case 'snapshot': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const tag = args.slice(1).find(a => !a.startsWith('-') && a !== targetPath);
+      if (!tag) {
+        console.error('Usage: hss-ce snapshot <path> <tag> [--checkpoint=pre-cp3|post-cp3]');
+        process.exit(1);
+      }
+      const checkpointFlag = args.find(a => a.startsWith('--checkpoint='));
+      const checkpoint = checkpointFlag ? checkpointFlag.split('=')[1] : null;
+      const result = createSnapshot(dbPath, rootDir, tag, checkpoint);
+      console.log(`Snapshot created: ${result.path} (tag: ${result.tag})`);
+      break;
+    }
+
+    case 'diff': {
+      const fromFlag = args.find(a => a.startsWith('--from='));
+      const toFlag = args.find(a => a.startsWith('--to='));
+      if (!fromFlag || !toFlag) {
+        console.error('Usage: hss-ce diff <path> --from=<tag> --to=<tag> [--output=file.md]');
+        process.exit(1);
+      }
+      const fromTag = fromFlag.split('=')[1];
+      const toTag = toFlag.split('=')[1];
+      const diff = diffSnapshots(rootDir, fromTag, toTag);
+      const md = formatDiffMarkdown(diff);
+      const outFlag = args.find(a => a.startsWith('--output='));
+      if (outFlag) {
+        fs.writeFileSync(path.resolve(outFlag.split('=')[1]), md);
+        console.log(`Diff written to ${outFlag.split('=')[1]}`);
+      } else {
+        console.log(md);
+      }
+      break;
+    }
+
+    case 'bench': {
+      const benchSub = args.find((a, i) => i > 0 && !a.startsWith('-') && a !== targetPath);
+      const fixtureFlag = args.find(a => a.startsWith('--fixture='));
+      const fixture = fixtureFlag ? fixtureFlag.split('=')[1] : 'self';
+      if (benchSub === 'run') {
+        const result = await runBench(rootDir, { fixture });
+        console.log(JSON.stringify(result, null, 2));
+      } else if (benchSub === 'compare') {
+        const baselineFlag = args.find(a => a.startsWith('--baseline-ms='));
+        const baselineMs = baselineFlag ? parseInt(baselineFlag.split('=')[1], 10) : undefined;
+        const result = await runBenchCompare(rootDir, { fixture, baselineMs });
+        console.log(JSON.stringify(result, null, 2));
+        if (result.skipped) process.exit(2);
+      } else {
+        console.error('Usage: hss-ce bench <path> run [--fixture=self|riva]');
+        console.error('       hss-ce bench <path> compare [--fixture=riva] [--baseline-ms=480000]');
+        process.exit(1);
+      }
+      break;
+    }
+
     default:
       console.error(`Unknown command: ${command}`);
       printUsage();
@@ -1579,7 +1852,8 @@ Usage: hss-ce <command> <path> [arguments/flags]
 
 Commands:
   index <path>             Parse and build code graph database.
-                           Flags: --active=file1,file2 (boost files in PageRank)
+                           Flags: --force, --git, --semantic (opt-in symbol embeddings)
+                           Flags: --force, --git (index git-changed only), --active=file1,file2
   watch <path>             Monitor codebase files and sync index in real-time.
                            Flags: --debounce=300 (delay in ms before re-indexing)
   map <path>               Print cached skeleton map (PageRank ordered).
@@ -1588,7 +1862,7 @@ Commands:
   path <path> <from> <to>  Find import path chain from one file to another.
   search <path> <query>    Fuzzy search symbol names matching query pattern.
   search-code <path> <q>   Search text snippet/regex across indexed files.
-                           Flags: --regex
+                           Flags: --regex, --semantic (hybrid FTS+embeddings)
   graph <path>             Print Mermaid file dependency graph.
   doc <path>               Generate README.md documentation with Mermaid graph.
   pack <path>              Pack files into structured XML under a token budget.
@@ -1603,6 +1877,28 @@ Commands:
   audit <path>             Scan codebase for security vulnerabilities, secrets, and dependency issues.
   impact <path> <target>   Analyze recursive change impact blast radius for a file or symbol.
                            Flags: --depth=5 (maximum depth of traversal)
+  routes <path>            List indexed API endpoints. Flags: --method=GET --prefix=/api
+  schema <path>            List indexed DB tables/columns from facet extractors.
+  screens <path>           List indexed UI screens/pages. Flags: --route-prefix=/dashboard
+  docs <path>              List indexed doc sections and requirements. Flags: --doc-type=adr
+  ingest-docs <path> <dir> Copy external markdown/PDF into repo for indexing (MinerU stub).
+  feature-context <path> <name>  Query cross-ref context for a feature (MVP parity).
+                                 Flags: --format=json|brief|both
+  riva-export <path> <name>      On-demand feature chunks to .hss-ce/riva-export/
+  riva-rag-export <path>         Export full Riva rag-index artifact set.
+                                 Flags: --riva-root=<nrivia-root> --output=<dir>
+  manifest <path>                List parse manifest (extensions + lazy grammars).
+  communities <path>             List directory communities. Flags: --directory=src/auth
+  trace-flow <path> <entry>      On-demand flow trace. Flags: --direction=both --depth=10
+  snapshot <path> <tag>    Copy graph.db to .hss-ce/snapshots/<tag>/.
+                           Flags: --checkpoint=pre-cp3|post-cp3
+  diff <path>              Compare two snapshots.
+                           Flags: --from=<tag> --to=<tag> [--output=file.md]
+  bench run <path>         Run cold-index benchmark on codebase.
+                           Flags: --fixture=self|riva
+  bench compare <path>     Compare HSS-CE cold index vs baseline (≥3× gate).
+                           Flags: --fixture=riva (loads tests/fixtures/bench-baseline.json)
+                           Flags: --baseline-ms=480000 (override baseline ms)
 `);
 }
 

@@ -59,7 +59,7 @@ try {
   console.log('Test 1: Indexing workspace...');
   const db = new CodeDatabase(tempDbPath);
   const indexer = new CodeIndexer(db, tempWorkspace);
-  indexer.index(true);
+  await indexer.index(true);
 
   // Test 2: Execute CLI pack in XML format
   console.log('Test 2: Verifying XML codebase packaging structure...');
