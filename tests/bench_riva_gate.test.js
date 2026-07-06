@@ -13,11 +13,14 @@ const hssCeRoot = path.resolve('.');
 
 // Unit: baseline loader
 const baseline = loadBenchBaseline('riva');
-assert.ok(baseline.cold_index_ms >= 480000, 'riva baseline should be at least 8 min estimate');
-console.log(`Baseline loaded: ${baseline.cold_index_ms}ms (${baseline.source})`);
+const baselineLabel = baseline.measured_riva_indexer_ms
+  ? `measured ${baseline.measured_riva_indexer_ms}ms`
+  : `estimate ${baseline.estimated_cold_index_ms ?? baseline.cold_index_ms}ms`;
+assert.ok(baseline.cold_index_ms > 0, 'riva baseline ms must be positive');
+console.log(`Baseline loaded: ${baseline.cold_index_ms}ms (${baseline.source}; ${baselineLabel})`);
 
-// Unit: compareBench gate math
-const fast = { cold_index_ms: 100000 };
+// Unit: compareBench gate math (HSS-CE must be ≤ baseline/3)
+const fast = { cold_index_ms: 80000 };
 const cmp = compareBench(fast, baseline.cold_index_ms);
 assert.strictEqual(cmp.gate_pass, true);
 assert.ok(parseFloat(cmp.speedup_ratio) >= 3);

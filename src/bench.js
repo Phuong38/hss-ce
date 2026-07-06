@@ -45,14 +45,44 @@ export function loadBenchBaseline(fixture = 'riva', baselinePath = DEFAULT_BASEL
 
   const raw = JSON.parse(fs.readFileSync(baselinePath, 'utf-8'));
   const entry = raw[fixture];
-  if (!entry || typeof entry.cold_index_ms !== 'number') {
-    throw new Error(`No cold_index_ms baseline for fixture "${fixture}" in ${baselinePath}`);
+  if (!entry) {
+    throw new Error(`No baseline entry for fixture "${fixture}" in ${baselinePath}`);
+  }
+
+  const measuredRiva = entry.measured_riva_indexer_ms;
+  const measuredGraph = entry.measured_riva_graph_ms;
+  const measuredCombined = entry.measured_legacy_combined_ms;
+  const coldIndex = entry.cold_index_ms;
+
+  let baselineMs = null;
+  let source = entry.source || 'bench-baseline.json';
+
+  if (typeof measuredCombined === 'number' && measuredCombined > 0) {
+    baselineMs = measuredCombined;
+    source = 'measured legacy indexer+graph combined';
+  } else if (typeof measuredRiva === 'number' && measuredRiva > 0 && typeof measuredGraph === 'number' && measuredGraph > 0) {
+    baselineMs = measuredRiva + measuredGraph;
+    source = 'measured riva-indexer + riva-graph sum';
+  } else if (typeof measuredRiva === 'number' && measuredRiva > 0) {
+    baselineMs = measuredRiva;
+    source = 'measured riva-indexer build';
+  } else if (typeof coldIndex === 'number') {
+    baselineMs = coldIndex;
+    source = entry.source || 'estimate cold_index_ms';
+  }
+
+  if (baselineMs == null) {
+    throw new Error(`No baseline ms for fixture "${fixture}"`);
   }
 
   return {
     fixture,
-    cold_index_ms: entry.cold_index_ms,
-    source: entry.source || 'bench-baseline.json',
+    cold_index_ms: baselineMs,
+    measured_riva_indexer_ms: measuredRiva ?? null,
+    measured_riva_graph_ms: measuredGraph ?? null,
+    measured_legacy_combined_ms: measuredCombined ?? null,
+    estimated_cold_index_ms: coldIndex ?? null,
+    source,
     note: entry.note || null
   };
 }

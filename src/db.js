@@ -798,19 +798,17 @@ export class CodeDatabase {
   getChangeImpact(target, maxDepth = 5, options = {}) {
     const minConfidence = options.minConfidence ?? 0;
     let startFiles = [];
-    
-    // Check if target is a file
+
     const fileCheck = this.db.prepare('SELECT path FROM files WHERE path = ?;').all(target);
     if (fileCheck.length > 0) {
       startFiles.push(target);
     } else {
-      // Check if target matches symbol name
       const symbolCheck = this.db.prepare('SELECT DISTINCT file_path FROM symbols WHERE name = ?;').all(target);
       if (symbolCheck.length > 0) {
         startFiles = symbolCheck.map(r => r.file_path);
       }
     }
-    
+
     if (startFiles.length === 0) {
       return {
         target,
@@ -818,43 +816,67 @@ export class CodeDatabase {
         impactedFiles: []
       };
     }
-    
+
     const targetType = fileCheck.length > 0 ? 'file' : 'symbol';
     const visited = new Set(startFiles);
-    const queue = [];
     const impactedFiles = [];
-    
+    const parent = new Map();
     for (const file of startFiles) {
-      queue.push({ file, depth: 0, path: [] });
+      parent.set(file, null);
     }
-    
-    while (queue.length > 0) {
-      const { file, depth, path } = queue.shift();
-      if (depth >= maxDepth) continue;
-      
+
+    let frontier = [...startFiles];
+    let depth = 0;
+
+    const buildPath = (file) => {
+      const path = [];
+      let cur = file;
+      while (parent.get(cur)) {
+        const edge = parent.get(cur);
+        path.unshift({
+          from: edge.from,
+          to: cur,
+          symbol: edge.symbol,
+          confidence: edge.confidence
+        });
+        cur = edge.from;
+      }
+      return path;
+    };
+
+    while (frontier.length > 0 && depth < maxDepth) {
+      const placeholders = frontier.map(() => '?').join(',');
       const stmt = this.db.prepare(`
-        SELECT from_file, symbol, COALESCE(confidence, 0.7) as confidence
+        SELECT from_file, to_file, symbol, COALESCE(confidence, 0.7) as confidence
         FROM dependencies
-        WHERE to_file = ? AND COALESCE(confidence, 0.7) >= ?;
+        WHERE to_file IN (${placeholders}) AND COALESCE(confidence, 0.7) >= ?;
       `);
-      const importers = stmt.all(file, minConfidence);
-      
+      const importers = stmt.all(...frontier, minConfidence);
+      const nextFrontier = [];
+
       for (const imp of importers) {
         if (!visited.has(imp.from_file)) {
           visited.add(imp.from_file);
-          const newPath = [...path, { from: file, to: imp.from_file, symbol: imp.symbol, confidence: imp.confidence }];
+          parent.set(imp.from_file, {
+            from: imp.to_file,
+            symbol: imp.symbol,
+            confidence: imp.confidence
+          });
           impactedFiles.push({
             filePath: imp.from_file,
             depth: depth + 1,
             importedSymbol: imp.symbol,
             confidence: imp.confidence,
-            path: newPath
+            path: buildPath(imp.from_file)
           });
-          queue.push({ file: imp.from_file, depth: depth + 1, path: newPath });
+          nextFrontier.push(imp.from_file);
         }
       }
+
+      frontier = nextFrontier;
+      depth += 1;
     }
-    
+
     return {
       target,
       type: targetType,

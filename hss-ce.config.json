@@ -5,7 +5,7 @@
     "impact_mode": "ondemand",
     "impact_warm_pagerank_pct": 5,
     "riva_export": "ondemand",
-    "parse_workers": 4,
+    "parse_workers": 8,
     "sqlite_wal": true,
     "background_jobs": true
   }

@@ -9,6 +9,7 @@ import { createSnapshot, diffSnapshots } from './snapshot.js';
 import { queryFeatureContext, formatBriefMarkdown, scoreBriefParity } from './query-feature-context.js';
 import { hybridSearch } from './semantic-search.js';
 import { traceFlow } from './trace-flow.js';
+import { exportImpactAsCypherPlan } from './impact-plan.js';
 import { stripComments, generateSkeletonContent } from './parser.js';
 import { auditProject } from './auditor.js';
 import * as path from 'node:path';
@@ -372,6 +373,18 @@ export async function runMcpServer(dbPath, rootDir) {
                 description: 'Maximum traversal depth (default 5)',
                 default: 5
               }
+            },
+            required: ['target']
+          }
+        },
+        {
+          name: 'get_impact_plan',
+          description: 'Read-only pseudo-Cypher plan for change-impact blast radius (debug multi-hop).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              target: { type: 'string', description: 'File path or symbol name' },
+              depth: { type: 'integer', description: 'Max traversal depth (default 5)', default: 5 }
             },
             required: ['target']
           }
@@ -1372,6 +1385,28 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
             content: [{
               type: 'text',
               text: JSON.stringify({ ...impact, _latency_stats: latencyStats }, null, 2)
+            }]
+          };
+        }
+
+        case 'get_impact_plan': {
+          const target = args?.target;
+          const depth = args?.depth !== undefined ? args.depth : 5;
+          if (!target) {
+            throw new Error('target parameter is required');
+          }
+          let normalizedArg = target;
+          if (fs.existsSync(path.resolve(rootDir, target))) {
+            normalizedArg = path.relative(rootDir, path.resolve(rootDir, target));
+          }
+          const impact = impactCache.getChangeImpact(normalizedArg, depth, {
+            minConfidence: args?.minConfidence
+          });
+          const plan = exportImpactAsCypherPlan(impact, { target: normalizedArg, maxDepth: depth });
+          return {
+            content: [{
+              type: 'text',
+              text: JSON.stringify(plan, null, 2)
             }]
           };
         }
