@@ -1,0 +1,36 @@
+{
+  "plan_version": "1.1",
+  "branch": "feature/riva-full-parity-plan",
+  "updated_at": "2026-07-06T11:30:00Z",
+  "phases": {
+    "P0": { "status": "done" },
+    "phase_0": { "status": "done" },
+    "phase_1": { "status": "done" },
+    "phase_9": { "status": "done" },
+    "phase_2": { "status": "done" },
+    "phase_3": { "status": "done" },
+    "phase_4": { "status": "done" },
+    "phase_5": { "status": "done" },
+    "phase_6": { "status": "done" },
+    "phase_7": { "status": "done" },
+    "phase_8": { "status": "done" },
+    "phase_10": { "status": "done", "gate": "riva_rag_export + nrivia adapter docs" }
+  },
+  "next_phase": null,
+  "mvp_complete": true,
+  "track_a_complete": true,
+  "track_b_complete": true,
+  "mvp_dod": {
+    "bench_3x_riva": "pass",
+    "bench_riva_measured_ms": 4754,
+    "bench_riva_baseline_ms": 480000,
+    "query_feature_context_95": "pass",
+    "query_feature_context_parity_score": 100,
+    "npm_test_node22": "pass",
+    "riva_rag_export": "pass",
+    "cp3_snapshot_e2e": "pass",
+    "engines_node22": "pass",
+    "riva_graph_deprecation_doc": "pass"
+  },
+  "note": "MVP DoD complete 2026-07-06 (WP1–WP5 + WP6 docs); commit deferred per user"
+}

@@ -60,8 +60,16 @@ When you ask your agent (e.g. Claude Code or Cursor): *"Find all callers of the 
 
 HSS-CE is designed to be set up on any target codebase with a single installation step.
 
-### 1. Prerequisite
-Ensure you have **Node.js (v18+)** and **Git** installed on your system.
+### 1. Prerequisites
+Ensure you have **Node.js (v22+)** and **Git** installed on your system.
+
+HSS-CE uses the built-in `node:sqlite` module (experimental SQLite in Node). That API requires **Node 22 or newer**. On older Node versions, indexing and tests will fail at startup.
+
+```bash
+node -v   # must be v22.x or later
+# with nvm:
+nvm install 22 && nvm use 22
+```
 
 ### 2. Install and Configure
 

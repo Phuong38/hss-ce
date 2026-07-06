@@ -68,7 +68,7 @@ try {
   console.log('Test 1: Indexing workspace...');
   const db = new CodeDatabase(tempDbPath);
   const indexer = new CodeIndexer(db, tempWorkspace);
-  indexer.index(true);
+  await indexer.index(true);
 
   // Execute CLI pack
   console.log('Test 2: Verifying Smart JSON Crusher output...');

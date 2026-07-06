@@ -1,0 +1,7 @@
+{
+  "riva": {
+    "cold_index_ms": 480000,
+    "source": "RIVA-FULL-PARITY-PLAN.md — Riva cold index low estimate (8 min)",
+    "note": "Replace with measured Riva rag-index build time on docs/codebase/riva when available"
+  }
+}

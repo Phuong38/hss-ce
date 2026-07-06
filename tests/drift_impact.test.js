@@ -45,7 +45,7 @@ try {
 
   // Test 1: Initial Indexing
   console.log('Test 1: Indexing mock workspace...');
-  indexer.index(true);
+  await indexer.index(true);
   let status = indexer.checkDrift();
   assert.strictEqual(status.isStale, false, 'Initial index should not drift');
   assert.strictEqual(status.staleFiles.length, 0);
@@ -64,7 +64,7 @@ export function funC() {
   assert.deepStrictEqual(status.staleFiles, ['fileC.js']);
 
   // Reset/Reindex
-  indexer.index();
+  await indexer.index();
   status = indexer.checkDrift();
   assert.strictEqual(status.isStale, false, 'Index should be clean after reindexing');
 
@@ -77,7 +77,7 @@ export function funC() {
 
   // Restore/Reindex
   fs.writeFileSync(fileC, `export function funC() {}`);
-  indexer.index();
+  await indexer.index();
 
   // Test 4: Drift Detection - Untracked File
   console.log('Test 4: Creating new untracked file...');
@@ -88,7 +88,7 @@ export function funC() {
   assert.deepStrictEqual(status.untrackedFiles, ['fileD.js']);
 
   // Reindex to clear drift
-  indexer.index();
+  await indexer.index();
   status = indexer.checkDrift();
   assert.strictEqual(status.isStale, false);
 

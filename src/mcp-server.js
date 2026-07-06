@@ -3,6 +3,12 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { CodeDatabase } from './db.js';
 import { CodeIndexer } from './indexer.js';
+import { ImpactCache } from './impact-cache.js';
+import { loadConfig } from './config.js';
+import { createSnapshot, diffSnapshots } from './snapshot.js';
+import { queryFeatureContext, formatBriefMarkdown, scoreBriefParity } from './query-feature-context.js';
+import { hybridSearch } from './semantic-search.js';
+import { traceFlow } from './trace-flow.js';
 import { stripComments, generateSkeletonContent } from './parser.js';
 import { auditProject } from './auditor.js';
 import * as path from 'node:path';
@@ -87,7 +93,12 @@ function compactJsonContent(content, filePath) {
 }
 
 export async function runMcpServer(dbPath, rootDir) {
-  const db = new CodeDatabase(dbPath);
+  const appConfig = loadConfig(rootDir);
+  const db = new CodeDatabase(dbPath, appConfig.performance);
+  const impactCache = new ImpactCache(db, {
+    maxEntries: appConfig.performance.impact_cache_max,
+    ttlMs: appConfig.performance.impact_cache_ttl_ms
+  });
   const server = new Server(
     { name: 'hss-ce', version: '1.0.0' },
     { capabilities: { tools: {} } }
@@ -371,6 +382,140 @@ export async function runMcpServer(dbPath, rootDir) {
           inputSchema: {
             type: 'object',
             properties: {}
+          }
+        },
+        {
+          name: 'get_routes',
+          description: 'List API endpoints indexed from Express, Nest, FastAPI, Spring, Next.js routes, and OpenAPI.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              method: { type: 'string', description: 'Filter by HTTP method (GET, POST, ...)' },
+              pathPrefix: { type: 'string', description: 'Filter paths starting with prefix' },
+              framework: { type: 'string', description: 'Filter by framework (express, fastapi, nest, ...)' }
+            }
+          }
+        },
+        {
+          name: 'get_schema',
+          description: 'List database tables and columns extracted from SQL, Prisma, Django, SQLAlchemy, TypeORM.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              name: { type: 'string', description: 'Filter by table name' },
+              dialect: { type: 'string', description: 'Filter by dialect (sql, prisma, django, ...)' }
+            }
+          }
+        },
+        {
+          name: 'get_ui_screens',
+          description: 'List UI screens/pages from React, Next.js, Vue, Angular, Razor.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              framework: { type: 'string', description: 'Filter by framework (next-app, react, vue, ...)' },
+              routePrefix: { type: 'string', description: 'Filter routes starting with prefix' }
+            }
+          }
+        },
+        {
+          name: 'get_ui_navigation',
+          description: 'List navigation links between UI screens (Link, NavLink, router-link, etc.).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              fromScreen: { type: 'string', description: 'Filter by source screen name' }
+            }
+          }
+        },
+        {
+          name: 'get_doc_index',
+          description: 'List markdown doc sections and requirements (REQ-, FR-, US-) indexed from .md files.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              docType: { type: 'string', description: 'Filter by doc type (markdown, adr, readme)' },
+              reqId: { type: 'string', description: 'Filter requirements by ID' }
+            }
+          }
+        },
+        {
+          name: 'query_feature_context',
+          description: 'Brownfield feature context brief (riva-context parity): Start Here, affected files, flows, gaps, scope.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              featureName: { type: 'string', description: 'Feature or module name to query' },
+              includeChunks: { type: 'boolean', description: 'Include export-ready chunk summaries', default: false },
+              includeBrief: { type: 'boolean', description: 'Include structured riva-context brief', default: true },
+              format: { type: 'string', enum: ['json', 'markdown', 'both'], default: 'json' }
+            },
+            required: ['featureName']
+          }
+        },
+        {
+          name: 'search_hybrid',
+          description: 'Hybrid FTS5 + semantic search (RRF). Requires semantic index (`index --semantic`). Falls back to FTS-only if no embeddings.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: { type: 'string', description: 'Search query' },
+              limit: { type: 'integer', description: 'Max results', default: 20 }
+            },
+            required: ['query']
+          }
+        },
+        {
+          name: 'get_parse_manifest',
+          description: 'List file extensions detected in repo and lazy-loaded tree-sitter grammars.',
+          inputSchema: { type: 'object', properties: {} }
+        },
+        {
+          name: 'get_communities',
+          description: 'List directory-heuristic code communities (module groups by path prefix).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              directory: { type: 'string', description: 'Filter by directory prefix e.g. src/auth' }
+            }
+          }
+        },
+        {
+          name: 'trace_flow',
+          description: 'On-demand BFS trace of import/call flows upstream, downstream, or both.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              entry: { type: 'string', description: 'File path or symbol name' },
+              direction: { type: 'string', enum: ['upstream', 'downstream', 'both'], default: 'both' },
+              maxDepth: { type: 'integer', default: 10 },
+              minConfidence: { type: 'number', description: 'Min edge confidence 0.7-1.0', default: 0 }
+            },
+            required: ['entry']
+          }
+        },
+        {
+          name: 'create_snapshot',
+          description: 'Create a point-in-time copy of graph.db for brownfield CP3 before/after comparison.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              tag: { type: 'string', description: 'Snapshot tag name' },
+              checkpoint: { type: 'string', description: 'Optional: pre-cp3 or post-cp3' }
+            },
+            required: ['tag']
+          }
+        },
+        {
+          name: 'diff_snapshots',
+          description: 'Diff two graph snapshots (files, symbols, routes).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              fromTag: { type: 'string' },
+              toTag: { type: 'string' }
+            },
+            required: ['fromTag', 'toTag']
           }
         }
       ]
@@ -1219,14 +1364,15 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
             normalizedArg = path.relative(rootDir, path.resolve(rootDir, target));
           }
           
-          const impact = db.getChangeImpact(normalizedArg, depth);
+          const impact = impactCache.getChangeImpact(normalizedArg, depth, {
+            minConfidence: args?.minConfidence
+          });
+          const latencyStats = impactCache.getLatencyStats();
           return {
-            content: [
-              {
-                type: 'text',
-                text: JSON.stringify(impact, null, 2)
-              }
-            ]
+            content: [{
+              type: 'text',
+              text: JSON.stringify({ ...impact, _latency_stats: latencyStats }, null, 2)
+            }]
           };
         }
 
@@ -1239,6 +1385,157 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
                 text: JSON.stringify(auditResult, null, 2)
               }
             ]
+          };
+        }
+
+        case 'get_routes': {
+          const routes = db.getRoutes({
+            method: args?.method,
+            pathPrefix: args?.pathPrefix,
+            framework: args?.framework
+          });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(routes, null, 2) }]
+          };
+        }
+
+        case 'get_schema': {
+          const tables = db.getSchemaTables({
+            name: args?.name,
+            dialect: args?.dialect
+          });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(tables, null, 2) }]
+          };
+        }
+
+        case 'get_ui_screens': {
+          const screens = db.getUiScreens({
+            framework: args?.framework,
+            routePrefix: args?.routePrefix
+          });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(screens, null, 2) }]
+          };
+        }
+
+        case 'get_ui_navigation': {
+          const nav = db.getUiNavigation({ fromScreen: args?.fromScreen });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(nav, null, 2) }]
+          };
+        }
+
+        case 'get_doc_index': {
+          const index = db.getDocIndex({
+            docType: args?.docType,
+            reqId: args?.reqId
+          });
+          if (args?.reqId) {
+            index.requirements = db.getDocRequirements({ reqId: args.reqId });
+          }
+          return {
+            content: [{ type: 'text', text: JSON.stringify(index, null, 2) }]
+          };
+        }
+
+        case 'query_feature_context': {
+          const featureName = args?.featureName;
+          if (!featureName) throw new Error('featureName is required');
+          const includeBrief = args?.includeBrief !== false;
+          const result = queryFeatureContext(db, featureName, {
+            includeChunks: args?.includeChunks === true,
+            includeBrief
+          });
+          const format = args?.format || 'json';
+          if (format === 'markdown' && result.brief) {
+            const md = formatBriefMarkdown(result.brief);
+            const parity = scoreBriefParity(result.brief);
+            return {
+              content: [{ type: 'text', text: md + `\n---\n_Parity score: ${parity.score}/${parity.max}_\n` }]
+            };
+          }
+          if (format === 'both' && result.brief) {
+            const parity = scoreBriefParity(result.brief);
+            return {
+              content: [{
+                type: 'text',
+                text: formatBriefMarkdown(result.brief) + '\n\n```json\n' + JSON.stringify({ ...result, brief: result.brief, parity }, null, 2) + '\n```\n'
+              }]
+            };
+          }
+          if (result.brief) {
+            result.parity = scoreBriefParity(result.brief);
+          }
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
+          };
+        }
+
+        case 'search_hybrid': {
+          const query = args?.query;
+          if (!query) throw new Error('query is required');
+          const results = await hybridSearch(db, query, {
+            limit: args?.limit ?? 20,
+            forceFallback: !appConfig.performance?.semantic_use_xenova
+          });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(results, null, 2) }]
+          };
+        }
+
+        case 'get_parse_manifest': {
+          const manifest = db.getParseManifest();
+          return {
+            content: [{ type: 'text', text: JSON.stringify(manifest, null, 2) }]
+          };
+        }
+
+        case 'get_communities': {
+          const communities = db.getCommunities({ directory: args?.directory });
+          const enriched = communities.map((c) => ({
+            ...c,
+            members: db.getCommunityMembers(c.id)
+          }));
+          return {
+            content: [{ type: 'text', text: JSON.stringify(enriched, null, 2) }]
+          };
+        }
+
+        case 'trace_flow': {
+          const entry = args?.entry;
+          if (!entry) throw new Error('entry is required');
+          let normalized = entry;
+          if (fs.existsSync(path.resolve(rootDir, entry))) {
+            normalized = path.relative(rootDir, path.resolve(rootDir, entry));
+          }
+          const result = traceFlow(db, normalized, {
+            direction: args?.direction ?? 'both',
+            maxDepth: args?.maxDepth ?? 10,
+            minConfidence: args?.minConfidence ?? 0
+          });
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
+          };
+        }
+
+        case 'create_snapshot': {
+          const tag = args?.tag;
+          if (!tag) throw new Error('tag parameter is required');
+          const checkpoint = args?.checkpoint || null;
+          const result = createSnapshot(dbPath, rootDir, tag, checkpoint);
+          return {
+            content: [{ type: 'text', text: JSON.stringify(result, null, 2) }]
+          };
+        }
+
+        case 'diff_snapshots': {
+          const fromTag = args?.fromTag;
+          const toTag = args?.toTag;
+          if (!fromTag || !toTag) throw new Error('fromTag and toTag are required');
+          const diff = diffSnapshots(rootDir, fromTag, toTag);
+          return {
+            content: [{ type: 'text', text: JSON.stringify(diff, null, 2) }]
           };
         }
 

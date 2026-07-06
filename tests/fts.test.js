@@ -42,7 +42,7 @@ try {
   // Test 2: Index workspace files
   console.log('Test 2: Indexing mock files...');
   const indexer = new CodeIndexer(db, tempWorkspace);
-  indexer.index(true);
+  await indexer.index(true);
 
   // Check database table records
   const files = db.getAllFiles();

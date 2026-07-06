@@ -3,6 +3,9 @@
   "version": "1.0.1",
   "description": "Hybrid Semantic-Structural Context Engine. Optimizes codebase context retrieval for AI coding agents using PageRank and structural parsing.",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "bin": {
     "hss-ce": "src/cli.js",
     "hss-ce-integrate": "src/integrate.js"
@@ -26,7 +29,7 @@
   },
   "homepage": "https://github.com/phuonglt/hss-ce#readme",
   "scripts": {
-    "test": "node tests/fts.test.js && node tests/pack.test.js && node tests/dependency_path.test.js && node tests/compression.test.js && node tests/drift_impact.test.js && node tests/watch.test.js && node tests/python_ast.test.js && node tests/go_rust.test.js && node tests/smart_json_crusher.test.js && node tests/audit.test.js"
+    "test": "node tests/fts.test.js && node tests/pack.test.js && node tests/dependency_path.test.js && node tests/compression.test.js && node tests/drift_impact.test.js && node tests/watch.test.js && node tests/python_ast.test.js && node tests/go_rust.test.js && node tests/smart_json_crusher.test.js && node tests/audit.test.js && node tests/impact_cache.test.js && node tests/config.test.js && node tests/migrate.test.js && node tests/snapshot.test.js && node tests/cp3_snapshot_e2e.test.js && node tests/parse_pool.test.js && node tests/bench.test.js && node tests/bench_riva_gate.test.js && node tests/facets.test.js && node tests/ui_facet.test.js && node tests/doc_facet.test.js && node tests/cross_ref.test.js && node tests/edge_confidence.test.js && node tests/semantic_search.test.js && node tests/tree_sitter.test.js && node tests/communities.test.js && node tests/trace_flow.test.js && node tests/riva_rag_export.test.js && node tests/riva_context_parity.test.js"
   },
 
   "dependencies": {

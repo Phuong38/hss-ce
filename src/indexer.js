@@ -4,13 +4,23 @@ import * as crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 import { parseFile, determineLayer } from './parser.js';
 import { calculatePageRank } from './pagerank.js';
+import { ParsePool } from './parse-pool.js';
+import { loadConfig } from './config.js';
+import { runFacetHooks } from './facets/registry.js';
+import './facets/index.js';
+import { buildCrossRef } from './cross-ref-builder.js';
+import { computeEdgeConfidence } from './edge-confidence.js';
+import { buildSemanticIndex, scheduleSemanticIndex } from './semantic-indexer.js';
+import { buildManifest, activateGrammarsForManifest, manifestToRows } from './tree-sitter-manifest.js';
+import { buildDirectoryCommunities } from './communities.js';
 import chokidar from 'chokidar';
 
 
 export class CodeIndexer {
-  constructor(db, rootDir) {
+  constructor(db, rootDir, config = null) {
     this.db = db;
     this.rootDir = path.resolve(rootDir);
+    this.config = config || loadConfig(this.rootDir);
     this.ignorePatterns = this.loadIgnorePatterns();
   }
 
@@ -116,6 +126,32 @@ export class CodeIndexer {
     }
   }
 
+  getFileMtime(filePath) {
+    try {
+      return fs.statSync(filePath).mtimeMs;
+    } catch {
+      return 0;
+    }
+  }
+
+  getGitChangedFiles() {
+    try {
+      const output = execSync('git diff --name-only HEAD', { cwd: this.rootDir, encoding: 'utf-8' });
+      const unstaged = execSync('git diff --name-only', { cwd: this.rootDir, encoding: 'utf-8' });
+      const untracked = execSync('git ls-files --others --exclude-standard', { cwd: this.rootDir, encoding: 'utf-8' });
+      const paths = new Set();
+      for (const chunk of [output, unstaged, untracked]) {
+        chunk.split('\n').forEach((line) => {
+          const trimmed = line.trim().replace(/\\/g, '/');
+          if (trimmed) paths.add(trimmed);
+        });
+      }
+      return Array.from(paths);
+    } catch {
+      return null;
+    }
+  }
+
   // Walk directory recursively
   getFiles(dir, fileList = []) {
     const files = fs.readdirSync(dir);
@@ -134,7 +170,7 @@ export class CodeIndexer {
           this.getFiles(filePath, fileList);
         } else {
           const ext = path.extname(filePath);
-          if (['.js', '.ts', '.jsx', '.tsx', '.py', '.go', '.rs', '.json', '.md', '.yaml', '.yml', '.toml', '.css', '.html', '.sh', '.sql'].includes(ext)) {
+          if (['.js', '.ts', '.jsx', '.tsx', '.vue', '.py', '.go', '.rs', '.json', '.md', '.yaml', '.yml', '.toml', '.css', '.html', '.sh', '.sql', '.prisma', '.cshtml', '.razor', '.java', '.kt', '.kts', '.swift', '.rb', '.php', '.c', '.h', '.cpp', '.cc', '.hpp', '.cs', '.scala'].includes(ext)) {
             fileList.push(filePath);
           }
         }
@@ -250,10 +286,28 @@ export class CodeIndexer {
     return cleanedImport;
   }
 
-  index(force = false, personalization = null) {
+  async index(force = false, personalization = null, options = {}) {
     console.log(`Starting codebase indexing in: ${this.rootDir}`);
-    const allFiles = this.getFiles(this.rootDir);
+    const useGit = options.git === true;
+    let allFiles = this.getFiles(this.rootDir);
+
+    if (useGit && !force) {
+      const gitChanged = this.getGitChangedFiles();
+      if (gitChanged && gitChanged.length > 0) {
+        const gitSet = new Set(gitChanged);
+        allFiles = allFiles.filter((fp) => gitSet.has(path.relative(this.rootDir, fp).replace(/\\/g, '/')));
+        console.log(`Git mode: indexing ${allFiles.length} changed/untracked files.`);
+      }
+    }
+
     console.log(`Found ${allFiles.length} candidate source files.`);
+
+    const manifest = buildManifest(allFiles);
+    const activeGrammars = activateGrammarsForManifest(manifest, this.config);
+    this.db.saveParseManifest(manifestToRows(manifest));
+    if (activeGrammars.size > 0) {
+      console.log(`Lazy tree-sitter grammars activated for: ${Array.from(activeGrammars).join(', ')}`);
+    }
 
     const currentFilesMap = new Map();
     const dbFiles = this.db.getAllFiles();
@@ -261,38 +315,77 @@ export class CodeIndexer {
 
     let parsedCount = 0;
     let skippedCount = 0;
-
-    // Track raw imports to resolve after parsing
     const rawImportsMap = new Map();
+    const toParse = [];
 
     for (const filePath of allFiles) {
       const relativePath = path.relative(this.rootDir, filePath);
+      const mtimeMs = this.getFileMtime(filePath);
+      const dbFile = dbFilesMap.get(relativePath);
+
+      if (!force && dbFile && dbFile.mtime_ms && dbFile.mtime_ms === mtimeMs) {
+        const currentHash = this.getFileHash(filePath);
+        currentFilesMap.set(relativePath, currentHash);
+        if (dbFile.hash === currentHash) {
+          skippedCount++;
+          continue;
+        }
+      }
+
       const currentHash = this.getFileHash(filePath);
       currentFilesMap.set(relativePath, currentHash);
 
-      const dbFile = dbFilesMap.get(relativePath);
       const needsParsing = force || !dbFile || dbFile.hash !== currentHash;
 
       if (needsParsing) {
         parsedCount++;
-        const imports = this._reindexFile(relativePath, currentHash);
-        rawImportsMap.set(relativePath, imports);
+        toParse.push({ filePath, relativePath, currentHash, mtimeMs });
       } else {
         skippedCount++;
       }
     }
 
-    // Clean up files in DB that no longer exist
-    for (const dbFile of dbFiles) {
-      if (!currentFilesMap.has(dbFile.path)) {
-        console.log(`Deleting removed file from index: ${dbFile.path}`);
-        this.db.deleteFile(dbFile.path);
+    const perf = this.config.performance || {};
+    const workerCount = perf.parse_workers || 1;
+    const usePool = workerCount > 1 && toParse.length >= 10;
+
+    this.db.beginBatch();
+    try {
+      if (usePool) {
+        const pool = new ParsePool(workerCount);
+        const parseResults = await pool.parseFiles(toParse.map((t) => ({
+          filePath: t.filePath,
+          relativePath: t.relativePath
+        })));
+        await pool.destroy();
+
+        for (let i = 0; i < toParse.length; i++) {
+          const { relativePath, currentHash, mtimeMs, filePath } = toParse[i];
+          const result = parseResults[i];
+          const imports = this._applyParseResult(relativePath, currentHash, mtimeMs, filePath, result);
+          rawImportsMap.set(relativePath, imports);
+        }
+      } else {
+        for (const { filePath, relativePath, currentHash, mtimeMs } of toParse) {
+          const imports = this._reindexFile(relativePath, currentHash, mtimeMs, filePath);
+          rawImportsMap.set(relativePath, imports);
+        }
       }
+
+      if (!useGit) {
+        for (const dbFile of dbFiles) {
+          if (!currentFilesMap.has(dbFile.path)) {
+            console.log(`Deleting removed file from index: ${dbFile.path}`);
+            this.db.deleteFile(dbFile.path);
+          }
+        }
+      }
+    } finally {
+      this.db.commitBatch();
     }
 
     console.log(`Parsed ${parsedCount} files. Skipped ${skippedCount} unchanged files.`);
 
-    // Resolve dependencies for all newly parsed files
     if (rawImportsMap.size > 0) {
       console.log('Resolving import dependencies...');
       for (const [relativePath, imports] of rawImportsMap.entries()) {
@@ -300,11 +393,80 @@ export class CodeIndexer {
       }
     }
 
-    // Recalculate PageRank
     console.log('Calculating PageRank scores...');
     this._recalculateMetrics(personalization);
 
+    if (perf.impact_mode === 'warm' && perf.impact_warm_pagerank_pct > 0) {
+      this._warmImpactCache(perf.impact_warm_pagerank_pct);
+    }
+
+    try {
+      const stats = buildCrossRef(this.db);
+      console.log(`Cross-ref rebuilt: ${stats.entities} entities, ${stats.gaps} gaps.`);
+    } catch (err) {
+      console.warn('Cross-ref rebuild skipped:', err.message);
+    }
+
+    if (this.config.performance?.communities_at_index !== false) {
+      try {
+        const commStats = buildDirectoryCommunities(this.db);
+        console.log(`Communities built: ${commStats.communities} groups, ${commStats.files} files.`);
+      } catch (err) {
+        console.warn('Community build skipped:', err.message);
+      }
+    }
+
+    const enableSemantic = options.semantic === true || this.config.performance?.semantic_search === true;
+    if (enableSemantic) {
+      if (options.semantic === true) {
+        const stats = await buildSemanticIndex(this.db, {
+          forceFallback: !this.config.performance?.semantic_use_xenova
+        });
+        console.log(`Semantic index built: ${stats.indexed} symbols (${stats.backend}).`);
+      } else {
+        scheduleSemanticIndex(this.db, this.config);
+      }
+    }
+
     console.log('Indexing completed successfully.');
+  }
+
+  _warmImpactCache(pct) {
+    const files = this.db.getAllFiles().sort((a, b) => b.pagerank - a.pagerank);
+    const count = Math.max(1, Math.ceil(files.length * (pct / 100)));
+    for (const f of files.slice(0, count)) {
+      this.db.getChangeImpact(f.path, 5);
+    }
+  }
+
+  _persistFacets(relativePath, parseResult, fileContent) {
+    const ext = path.extname(relativePath);
+    const facetResults = runFacetHooks(
+      { ...parseResult, content: fileContent },
+      relativePath,
+      { ext }
+    );
+    if (facetResults.schema) this.db.saveSchemaFacet(relativePath, facetResults.schema);
+    if (facetResults.api) this.db.saveApiFacet(relativePath, facetResults.api);
+    if (facetResults.ui) this.db.saveUiFacet(relativePath, facetResults.ui);
+    if (facetResults.doc) this.db.saveDocFacet(relativePath, facetResults.doc);
+  }
+
+  _applyParseResult(relativePath, currentHash, mtimeMs, filePath, result) {
+    this.db.clearFileSymbolsAndDependencies(relativePath);
+    const { symbols = [], imports = [], summary = null, complexity = 1.0, layer = 'service' } = result;
+    this.db.saveFile(relativePath, currentHash, layer, summary, complexity, mtimeMs);
+
+    try {
+      const fileContent = fs.readFileSync(filePath, 'utf-8');
+      this.db.saveFileContentFts(relativePath, fileContent, true);
+      this._persistFacets(relativePath, { symbols, imports, summary, complexity }, fileContent);
+    } catch (_) {}
+
+    for (const sym of symbols) {
+      this.db.saveSymbol(relativePath, sym.name, sym.type, sym.signature, sym.startLine, sym.endLine);
+    }
+    return imports;
   }
 
   checkDrift() {
@@ -347,9 +509,6 @@ export class CodeIndexer {
 
   watch(options = {}, onSyncComplete = null) {
     console.log(`Starting real-time file watcher in: ${this.rootDir}`);
-    
-    // First perform initial index sync
-    this.index(false);
 
     const watcher = chokidar.watch(this.rootDir, {
       ignored: (p) => {
@@ -361,13 +520,12 @@ export class CodeIndexer {
       ignoreInitial: true
     });
 
-    watcher.on('ready', () => {
-      if (onSyncComplete) {
-        try {
-          onSyncComplete();
-        } catch (e) {
-          console.error('[Watcher] Error in initial sync callback:', e.message);
-        }
+    watcher.on('ready', async () => {
+      try {
+        await this.index(false);
+        if (onSyncComplete) onSyncComplete();
+      } catch (e) {
+        console.error('[Watcher] Error in initial sync:', e.message);
       }
     });
 
@@ -376,22 +534,26 @@ export class CodeIndexer {
 
     const triggerReindex = () => {
       if (timeout) clearTimeout(timeout);
-      timeout = setTimeout(() => {
+      timeout = setTimeout(async () => {
         console.log(`\n[Watcher] Syncing index for ${changedFiles.size} files...`);
 
-        for (const relativePath of changedFiles) {
-          const filePath = path.resolve(this.rootDir, relativePath);
-          if (fs.existsSync(filePath)) {
-            console.log(`[Watcher] Re-indexing: ${relativePath}`);
-            const imports = this._reindexFile(relativePath);
-            this._resolveDependenciesForFile(relativePath, imports);
-          } else {
-            console.log(`[Watcher] File removed: ${relativePath}`);
-            this.db.deleteFile(relativePath);
+        this.db.beginBatch();
+        try {
+          for (const relativePath of changedFiles) {
+            const filePath = path.resolve(this.rootDir, relativePath);
+            if (fs.existsSync(filePath)) {
+              console.log(`[Watcher] Re-indexing: ${relativePath}`);
+              const imports = this._reindexFile(relativePath);
+              this._resolveDependenciesForFile(relativePath, imports);
+            } else {
+              console.log(`[Watcher] File removed: ${relativePath}`);
+              this.db.deleteFile(relativePath);
+            }
           }
+        } finally {
+          this.db.commitBatch();
         }
 
-        // Recalculate PageRank and metrics
         console.log('[Watcher] Recalculating PageRank scores...');
         this._recalculateMetrics();
 
@@ -410,7 +572,7 @@ export class CodeIndexer {
       if (this.shouldIgnore(relativePath)) return;
       
       const ext = path.extname(filePath);
-      if (!['.js', '.ts', '.jsx', '.tsx', '.py', '.go', '.rs', '.json', '.md', '.yaml', '.yml', '.toml', '.css', '.html', '.sh', '.sql'].includes(ext)) {
+      if (!['.js', '.ts', '.jsx', '.tsx', '.vue', '.py', '.go', '.rs', '.json', '.md', '.yaml', '.yml', '.toml', '.css', '.html', '.sh', '.sql', '.prisma', '.cshtml', '.razor'].includes(ext)) {
         return;
       }
 
@@ -427,18 +589,20 @@ export class CodeIndexer {
     return watcher;
   }
 
-  _reindexFile(relativePath, currentHash = null) {
-    const filePath = path.resolve(this.rootDir, relativePath);
+  _reindexFile(relativePath, currentHash = null, mtimeMs = 0, filePathArg = null) {
+    const filePath = filePathArg || path.resolve(this.rootDir, relativePath);
     this.db.clearFileSymbolsAndDependencies(relativePath);
     try {
       const hash = currentHash || this.getFileHash(filePath);
+      const mtime = mtimeMs || this.getFileMtime(filePath);
       const { symbols, imports, summary, complexity } = parseFile(filePath);
       const layer = determineLayer(relativePath, symbols);
-      this.db.saveFile(relativePath, hash, layer, summary, complexity);
+      this.db.saveFile(relativePath, hash, layer, summary, complexity, mtime);
       
       try {
         const fileContent = fs.readFileSync(filePath, 'utf-8');
-        this.db.saveFileContentFts(relativePath, fileContent);
+        this.db.saveFileContentFts(relativePath, fileContent, true);
+        this._persistFacets(relativePath, { symbols, imports, summary, complexity }, fileContent);
       } catch (ftsErr) {
         // ignore
       }
@@ -458,7 +622,8 @@ export class CodeIndexer {
     } catch (e) {
       console.error(`Error parsing file ${relativePath}:`, e.message);
       const hash = currentHash || this.getFileHash(filePath);
-      this.db.saveFile(relativePath, hash, 'service');
+      const mtime = mtimeMs || this.getFileMtime(filePath);
+      this.db.saveFile(relativePath, hash, 'service', null, 1.0, mtime);
       return [];
     }
   }
@@ -472,20 +637,27 @@ export class CodeIndexer {
       if (!resolved) continue;
 
       let targetRelativePath = '';
-      if (path.isAbsolute(resolved)) {
-        targetRelativePath = path.relative(this.rootDir, resolved);
+      let resolution = 'heuristic';
+
+      if (path.isAbsolute(resolved) && fs.existsSync(resolved)) {
+        targetRelativePath = path.relative(this.rootDir, resolved).replace(/\\/g, '/');
+        resolution = 'resolved';
       } else {
-        const possibleTargets = dbFiles.filter(f => 
+        const possibleTargets = dbFiles.filter(f =>
           f.path.endsWith(resolved) || f.path.replace(/\.[^/.]+$/, '').endsWith(resolved)
         );
         if (possibleTargets.length > 0) {
           targetRelativePath = possibleTargets[0].path;
+          resolution = possibleTargets.length === 1 && possibleTargets[0].path.endsWith(resolved)
+            ? 'resolved'
+            : 'heuristic';
         }
       }
 
-      if (targetRelativePath && targetRelativePath !== relativePath) {
-        this.db.saveDependency(relativePath, targetRelativePath, imp.symbol);
-      }
+      if (!targetRelativePath) continue;
+
+      const confidence = computeEdgeConfidence(relativePath, targetRelativePath, resolution);
+      this.db.saveDependency(relativePath, targetRelativePath, imp.symbol, confidence);
     }
   }
 

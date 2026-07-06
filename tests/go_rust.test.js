@@ -13,9 +13,33 @@ class MockDatabase {
     this.db = this;
   }
 
-  saveFile(relativePath, hash, layer, summary, complexity) {
-    this.files.push({ path: relativePath, hash, layer, summary, complexity, pagerank: 1.0 });
+  saveFile(relativePath, hash, layer, summary, complexity, mtimeMs = 0) {
+    const existing = this.files.findIndex(f => f.path === relativePath);
+    const entry = { path: relativePath, hash, layer, summary, complexity, mtime_ms: mtimeMs, pagerank: 1.0 };
+    if (existing >= 0) this.files[existing] = entry;
+    else this.files.push(entry);
   }
+
+  beginBatch() {}
+  commitBatch() {}
+  rollbackBatch() {}
+  flushFtsQueue() {}
+  clearFacetDataForFile() {}
+  saveSchemaFacet() {}
+  saveApiFacet() {}
+  saveUiFacet() {}
+  saveDocFacet() {}
+  clearCrossRef() {}
+  insertEntity() { return 'mock'; }
+  insertTouchpoint() {}
+  getCrossRefStats() { return { entities: 0, touchpoints: 0, gaps: 0 }; }
+  saveParseManifest() {}
+  getParseManifest() { return []; }
+  clearCommunities() {}
+  insertCommunity() {}
+  insertCommunityMember() {}
+  getCommunities() { return []; }
+  getCommunityMembers() { return []; }
 
   deleteFile(relativePath) {
     this.files = this.files.filter(f => f.path !== relativePath);
@@ -36,8 +60,8 @@ class MockDatabase {
     this.symbols.push({ filePath: relativePath, name, type, signature, startLine, endLine });
   }
 
-  saveDependency(fromFile, toFile, symbol) {
-    this.dependencies.push({ from_file: fromFile, to_file: toFile, symbol });
+  saveDependency(fromFile, toFile, symbol, confidence = 0.7) {
+    this.dependencies.push({ from_file: fromFile, to_file: toFile, symbol, confidence });
   }
 
   getAllFiles() {
@@ -223,7 +247,7 @@ try {
   const mockDb = new MockDatabase();
   const indexer = new CodeIndexer(mockDb, tempWorkspace);
   
-  indexer.index(true);
+  await indexer.index(true);
 
   const indexedFiles = mockDb.files;
   console.log('Indexed files:', indexedFiles);

@@ -35,7 +35,7 @@ try {
   // Test 2: Index mock workspace
   console.log('Test 2: Indexing config and doc files...');
   const indexer = new CodeIndexer(db, tempWorkspace);
-  indexer.index(true);
+  await indexer.index(true);
 
   // Check indexed files
   const files = db.getAllFiles();

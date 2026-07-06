@@ -1,0 +1,17 @@
+{
+  "feature": "dashboard",
+  "required_brief_fields": [
+    "start_here.path",
+    "affected_files",
+    "reference_flows",
+    "reference_code",
+    "db_impact",
+    "api_impact",
+    "ui_impact",
+    "gaps",
+    "relevant_docs",
+    "estimated_scope"
+  ],
+  "parity_gate": 95,
+  "notes": "Mirrors query-rag-index.md section 8 Feature Context Brief"
+}
