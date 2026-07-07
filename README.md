@@ -25,6 +25,9 @@ HSS-CE is **not** a magical AI assistant that writes code for you. It is a struc
 * **Cache-Aligned Context Packing:** Re-orders context packs to place stable components (static headers, path-sorted skeleton maps, reference files) at the beginning of the prompt, and highly dynamic variables (like system stats and token budget) at the very end. This maximizes LLM provider KV caching hits, saving up to 50%+ on prompt cost and latency.
 * **Smart JSON Crusher:** Automatically minifies, prunes, and recursively crushes generic JSON files. Slices large arrays, truncates long strings, limits large object keys, and elides deep nesting to save up to 90% of tokens on configuration and mock data files.
 * **Lazy Content Retrieval (CCR):** Exposes a `read_file_content` MCP tool so agents can receive lightweight codebase skeletons first and load full contents dynamically on-demand, enabling lossless token efficiency.
+* **Reversible Context Compression (CCR):** Exposes `compress_content` and `retrieve_content` MCP tools.
+Coding agents can compress long outputs (such as build logs or test outputs) and retrieve the original contents reversibly.
+This saves up to 90%+ of prompt tokens while retaining the ability to restore full content on demand.
 
 ### 3. Current Limitations & What It is Not
 * **Hybrid AST-Regex Parsing Engine:** HSS-CE uses high-performance syntax parsers (Babel for JS/TS, Python AST module for Python) to resolve symbols, imports, and metadata accurately, alongside dedicated language-specific parsers for **Go** (functions, structs, interfaces, imports) and **Rust** (functions, structs, traits, imports). For other unsupported languages, it falls back to lightweight regex-based heuristic parsing. This balances parser speed, accuracy, and extensibility.
@@ -52,7 +55,9 @@ When you ask your agent (e.g. Claude Code or Cursor): *"Find all callers of the 
 6. Agent invokes `check_index_drift()` → HSS-CE returns drift status to verify if index matches files on disk.
 7. Agent invokes `get_change_impact(target: "src/db.js", depth: 3)` → HSS-CE recursively traces upstream imports to assess blast radius before modifying any code.
 8. Agent invokes `security_audit()` → HSS-CE performs a complete security scan of the codebase to identify dangerous APIs, secrets, and wildcard packages.
-9. The agent reads only those specific files, completing the task with 90% fewer tokens and much higher accuracy.
+9. Agent invokes `compress_content(content: "...")` → HSS-CE compresses large text (e.g. logs) reversibly, caching the original content in SQLite.
+10. Agent invokes `retrieve_content(hash: "HSS-CCR-...")` → HSS-CE retrieves the cached uncompressed content from SQLite.
+11. The agent reads only those specific files, completing the task with 90% fewer tokens and much higher accuracy.
 
 ---
 
@@ -156,8 +161,11 @@ As of mid-2026, the AI agent ecosystem has evolved significantly. Below is a com
     *   *Goal:* Implement deterministic prompt formatting to lock stable context chunks (e.g. static headers, skeleton structures, and reference files sorted by path) at the beginning of prompt outputs, while moving highly dynamic variables (like total/active file counts and budget) to the footer.
 *   **Phase 3: Real-Time Sync Watcher (Completed)**
     *   *Goal:* Add a local file watcher using `chokidar` to automatically sync SQLite `.hss-ce/graph.db` on file change events.
-*   **Phase 4: Smart JSON Crusher (Completed)**
+*  * **Phase 4: Smart JSON Crusher (Completed)**
     *   *Goal:* Recursively prune, slice, and compress nested JSON objects, arrays, and long strings under token budget constraints to save up to 90% of tokens on configuration and mock data files.
+* **Phase 5: Reversible Context Compression (Completed)**
+    *   *Goal:* Expose `compress_content` and `retrieve_content` MCP tools to cache large log files or tool outputs inside local SQLite and return folded text with a dynamic retrieval hash.
+    *   *Testing:* Verified using `tests/compression.test.js` to ensure cache integrity, log-pattern folding, and hash-based retrieval.
 
 ---
 

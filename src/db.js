@@ -84,6 +84,14 @@ export class CodeDatabase {
       );
     `);
 
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS compressed_chunks (
+        hash TEXT PRIMARY KEY,
+        content TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+    `);
+
     // Create indexes for fast queries
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_symbols_file_path ON symbols(file_path);`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);`);
@@ -385,5 +393,29 @@ export class CodeDatabase {
       startFiles,
       impactedFiles
     };
+  }
+
+  saveCompressedChunk(hash, content) {
+    const now = Date.now();
+    try {
+      const stmt = this.db.prepare(`
+        INSERT OR IGNORE INTO compressed_chunks (hash, content, created_at)
+        VALUES (?, ?, ?);
+      `);
+      stmt.run(hash, content, now);
+    } catch (err) {
+      console.error('Failed to save compressed chunk:', err.message);
+    }
+  }
+
+  getCompressedChunk(hash) {
+    try {
+      const stmt = this.db.prepare('SELECT content FROM compressed_chunks WHERE hash = ?;');
+      const row = stmt.get(hash);
+      return row ? row.content : null;
+    } catch (err) {
+      console.error('Failed to get compressed chunk:', err.message);
+      return null;
+    }
   }
 }
