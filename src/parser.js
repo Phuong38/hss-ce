@@ -1000,4 +1000,45 @@ function parsePythonAST(filePath) {
   }
 }
 
+export function compressText(content, hashKey, ratio = 0.5) {
+  const lines = content.split('\n');
+  if (lines.length <= 15) {
+    return content;
+  }
+  
+  const foldedLines = [];
+  let i = 0;
+  while (i < lines.length) {
+    let repeatCount = 1;
+    while (i + repeatCount < lines.length && lines[i + repeatCount] === lines[i]) {
+      repeatCount++;
+    }
+    if (repeatCount > 3) {
+      foldedLines.push(`[... Repeated line: "${lines[i].trim()}" (${repeatCount} times) ...]`);
+      i += repeatCount;
+    } else {
+      foldedLines.push(lines[i]);
+      i++;
+    }
+  }
+
+  if (foldedLines.length > 20) {
+    const keepLines = Math.max(5, Math.floor(foldedLines.length * (1 - ratio) / 2));
+    const totalLines = foldedLines.length;
+    const startPart = foldedLines.slice(0, keepLines);
+    const endPart = foldedLines.slice(totalLines - keepLines);
+    const skipped = totalLines - (keepLines * 2);
+    
+    if (skipped > 0) {
+      return [
+        ...startPart,
+        `\n--- [COMPRESSED CONTENT: ${hashKey} (${skipped} lines omitted). Use retrieve_content("${hashKey}") to see full content] ---\n`,
+        ...endPart
+      ].join('\n');
+    }
+  }
+
+  return foldedLines.join('\n');
+}
+
 

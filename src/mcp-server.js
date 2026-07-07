@@ -3,7 +3,8 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { CodeDatabase } from './db.js';
 import { CodeIndexer } from './indexer.js';
-import { stripComments, generateSkeletonContent } from './parser.js';
+import * as crypto from 'node:crypto';
+import { stripComments, generateSkeletonContent, compressText } from './parser.js';
 import { auditProject } from './auditor.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
@@ -371,6 +372,39 @@ export async function runMcpServer(dbPath, rootDir) {
           inputSchema: {
             type: 'object',
             properties: {}
+          }
+        },
+        {
+          name: 'compress_content',
+          description: 'Compress large content (like logs, build outputs, or database query results) and save it in a cache. Returns a compressed text with a reference hash placeholder for reversible retrieval.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              content: {
+                type: 'string',
+                description: 'The raw text content to compress.'
+              },
+              ratio: {
+                type: 'number',
+                description: 'Target compression ratio/aggressiveness (0 to 1, default 0.5)',
+                default: 0.5
+              }
+            },
+            required: ['content']
+          }
+        },
+        {
+          name: 'retrieve_content',
+          description: 'Retrieve the original uncompressed content using a reference hash placeholder.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              hash: {
+                type: 'string',
+                description: 'The exact reference hash of the compressed chunk (e.g. HSS-CCR-...).'
+              }
+            },
+            required: ['hash']
           }
         }
       ]
@@ -1237,6 +1271,53 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
               {
                 type: 'text',
                 text: JSON.stringify(auditResult, null, 2)
+              }
+            ]
+          };
+        }
+
+        case 'compress_content': {
+          const content = args?.content;
+          if (!content) {
+            throw new Error('Content is required for compression.');
+          }
+          const ratio = args?.ratio !== undefined ? args.ratio : 0.5;
+          const sha = crypto.createHash('sha256').update(content).digest('hex');
+          const hashKey = `HSS-CCR-${sha.slice(0, 16)}`;
+          db.saveCompressedChunk(hashKey, content);
+          const compressed = compressText(content, hashKey, ratio);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: compressed
+              }
+            ]
+          };
+        }
+
+        case 'retrieve_content': {
+          const hashKey = args?.hash;
+          if (!hashKey) {
+            throw new Error('Hash is required for retrieval.');
+          }
+          const original = db.getCompressedChunk(hashKey);
+          if (!original) {
+            return {
+              isError: true,
+              content: [
+                {
+                  type: 'text',
+                  text: `Compressed chunk not found for hash: ${hashKey}`
+                }
+              ]
+            };
+          }
+          return {
+            content: [
+              {
+                type: 'text',
+                text: original
               }
             ]
           };

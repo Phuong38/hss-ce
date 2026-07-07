@@ -4,6 +4,8 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { CodeDatabase } from '../src/db.js';
 import { CodeIndexer } from '../src/indexer.js';
+import * as crypto from 'node:crypto';
+import { compressText } from '../src/parser.js';
 
 const tempWorkspace = path.resolve('./temp_compression_workspace');
 const tempDbPath = path.join(tempWorkspace, '.hss-ce', 'graph.db');
@@ -92,6 +94,24 @@ try {
   assert.ok(mdOutput.includes('## 2. Reference File Contents'), 'Should have Reference File Contents section');
   assert.ok(mdOutput.includes('## 3. Active Files (Focus)'), 'Should have Active Files section');
   assert.ok(mdOutput.includes('## 4. System Stats'), 'Should have System Stats section');
+
+  // Test 5: Reversible Content Compression
+  console.log('Test 5: Checking Reversible Content Compression...');
+  const testDb = new CodeDatabase(tempDbPath);
+  const repeatedText = Array(30).fill('log line info details').join('\n');
+  const normalText = Array(100).fill(null).map((_, idx) => `Unique log line number ${idx}`).join('\n');
+  const rawLogs = repeatedText + '\n' + normalText + '\n' + repeatedText;
+  
+  const sha = crypto.createHash('sha256').update(rawLogs).digest('hex');
+  const hashKey = `HSS-CCR-${sha.slice(0, 16)}`;
+  testDb.saveCompressedChunk(hashKey, rawLogs);
+  
+  const retrieved = testDb.getCompressedChunk(hashKey);
+  assert.strictEqual(retrieved, rawLogs, 'Retrieved chunk should match the original log');
+
+  const compressed = compressText(rawLogs, hashKey, 0.5);
+  assert.ok(compressed.includes(hashKey), 'Compressed text should contain the hash key placeholder');
+  assert.ok(compressed.includes('log line info details'), 'Compressed text should contain some uncompressed log context');
 
   console.log('✅ ALL COMPRESSION & CACHE ALIGNMENT TESTS PASSED SUCCESSFULLY!');
 } catch (err) {
