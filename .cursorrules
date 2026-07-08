@@ -1,0 +1,21 @@
+
+# HSS-CE Rules for Cursor
+
+## Core Developer Rules
+- **Think Before Coding**: State assumptions, push back on overcomplication.
+- **Simplicity First**: Write minimal code. Clean up imports/variables/functions that your changes make unused.
+- **Surgical Changes**: Touch only what you must. Match existing style.
+
+## Stateful SDLC Workflows
+- The project maintains an active SDLC workflow state.
+- Run `npx hss-ce workflow . status` or use MCP tools like `workflow_status` to see current phase guidelines and checklist.
+- Respect phase constraints.
+- Do not write code in DEFINE/PLAN phases.
+- Update and check off checklist items using `npx hss-ce workflow . check <idx> true` as they are completed.
+
+## Tool-First Guidelines
+- Use HSS-CE MCP tools (`get_skeleton`, `get_definition`, `get_callers`, `get_routes`, `get_compact_map`, `pack_context`, `get_onboarding_tour`) to explore the codebase and gather structural context.
+- To view codebase onboarding tour, run: `npx hss-ce tour .`
+- To view codebase importance and layers, run: `npx hss-ce map . --compact --budget=1000`
+- To search symbols: `npx hss-ce query . <symbol>`
+- Keep index updated: `npx hss-ce index .` after edits.

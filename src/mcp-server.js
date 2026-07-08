@@ -8,6 +8,7 @@ import { stripComments, generateSkeletonContent, compressText } from './parser.j
 import { auditProject } from './auditor.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
+import { loadWorkflow, setWorkflowPhase, addWorkflowTask, toggleWorkflowTask, PHASES, PHASE_RULES } from './workflow.js';
 
 const redactSecrets = (content) => {
   let redacted = content;
@@ -405,6 +406,65 @@ export async function runMcpServer(dbPath, rootDir) {
               }
             },
             required: ['hash']
+          }
+        },
+        {
+          name: 'workflow_status',
+          description: 'Get current SDLC workflow phase, checklist, and phase-specific guidelines.',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'workflow_set_phase',
+          description: 'Update the active workflow phase and specify/reset goals for it.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              phase: {
+                type: 'string',
+                description: 'The phase to transition to: "define", "design", "build", "test", "ship"',
+                enum: ['define', 'design', 'build', 'test', 'ship']
+              },
+              goals: {
+                type: 'string',
+                description: 'Optional goals/description for this phase'
+              }
+            },
+            required: ['phase']
+          }
+        },
+        {
+          name: 'workflow_add_task',
+          description: 'Add a new manual task to the current phase checklist.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              text: {
+                type: 'string',
+                description: 'The task description'
+              }
+            },
+            required: ['text']
+          }
+        },
+        {
+          name: 'workflow_check_task',
+          description: 'Toggle or set completion status of a task in the current phase checklist.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              index: {
+                type: 'integer',
+                description: '0-based index of the task to check/uncheck'
+              },
+              completed: {
+                type: 'boolean',
+                description: 'Explicit completion status to set (optional, toggles if omitted)'
+              }
+            },
+            required: ['index']
           }
         }
       ]
@@ -1318,6 +1378,95 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
               {
                 type: 'text',
                 text: original
+              }
+            ]
+          };
+        }
+
+        case 'workflow_status': {
+          const state = loadWorkflow(rootDir);
+          const rules = PHASE_RULES[state.currentPhase] || [];
+          
+          let responseText = `=== HSS-CE SDLC WORKFLOW STATUS ===\n`;
+          responseText += `Current Phase: ${state.currentPhase.toUpperCase()}\n`;
+          if (state.goals) {
+            responseText += `Goals: ${state.goals}\n`;
+          }
+          
+          responseText += `\n--- Phase Guidelines/Rules ---\n`;
+          rules.forEach(r => { responseText += `* ${r}\n`; });
+          
+          responseText += `\n--- Checklist ---\n`;
+          if (state.tasks.length === 0) {
+            responseText += `(No tasks defined)\n`;
+          } else {
+            state.tasks.forEach((t, idx) => {
+              const statusSymbol = t.completed ? '✅' : '⬜';
+              responseText += `[${idx}] ${statusSymbol} ${t.text}\n`;
+            });
+          }
+          
+          return {
+            content: [
+              {
+                type: 'text',
+                text: responseText
+              }
+            ]
+          };
+        }
+
+        case 'workflow_set_phase': {
+          const phase = args?.phase;
+          const goals = args?.goals || '';
+          
+          if (!phase || !PHASES[phase.toLowerCase()]) {
+            throw new Error(`Invalid phase: "${phase}". Choose from: ${Object.keys(PHASES).join(', ')}`);
+          }
+          
+          const state = setWorkflowPhase(rootDir, phase.toLowerCase(), goals);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Workflow phase updated to: ${state.currentPhase.toUpperCase()}\nGoals: ${state.goals}\nInitialized ${state.tasks.length} checklist items.`
+              }
+            ]
+          };
+        }
+
+        case 'workflow_add_task': {
+          const text = args?.text;
+          if (!text) {
+            throw new Error('Task text is required.');
+          }
+          const state = addWorkflowTask(rootDir, text);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Added task: "${text}"\nTotal tasks in phase: ${state.tasks.length}`
+              }
+            ]
+          };
+        }
+
+        case 'workflow_check_task': {
+          const index = args?.index;
+          if (index === undefined) {
+            throw new Error('Task index is required.');
+          }
+          const completed = args?.completed;
+          const state = toggleWorkflowTask(rootDir, index, completed);
+          const task = state.tasks[index];
+          if (!task) {
+            throw new Error(`No task found at index ${index}.`);
+          }
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Task [${index}] updated: [${task.completed ? '✅' : '⬜'}] ${task.text}`
               }
             ]
           };

@@ -1445,6 +1445,81 @@ node src/cli.js mcp .
       break;
     }
 
+    case 'workflow': {
+      const { loadWorkflow, setWorkflowPhase, addWorkflowTask, toggleWorkflowTask, PHASES, PHASE_RULES } = await import('./workflow.js');
+      const subcommands = ['status', 'set', 'add', 'check'];
+      
+      const subArgs = args.slice(1).filter(a => !a.startsWith('-') && a !== targetPath);
+      const subCommand = subArgs[0] || 'status';
+
+      if (!subcommands.includes(subCommand)) {
+        console.error('Invalid workflow subcommand: ' + subCommand + '. Choose from: status, set, add, check');
+        process.exit(1);
+      }
+
+      if (subCommand === 'status') {
+        const state = loadWorkflow(rootDir);
+        console.log('\n=== HSS-CE SDLC WORKFLOW STATUS ===');
+        console.log('Current Phase: \x1b[35m\x1b[1m' + state.currentPhase.toUpperCase() + '\x1b[0m');
+        if (state.goals) {
+          console.log('Goals: ' + state.goals);
+        }
+        
+        console.log('\n--- Phase Guidelines/Rules ---');
+        const rules = PHASE_RULES[state.currentPhase] || [];
+        rules.forEach(r => console.log('* ' + r));
+
+        console.log('\n--- Checklist ---');
+        if (state.tasks.length === 0) {
+          console.log('(No tasks defined)');
+        } else {
+          state.tasks.forEach((t, idx) => {
+            const status = t.completed ? '✅' : '⬜';
+            console.log('[' + idx + '] ' + status + ' ' + t.text);
+          });
+        }
+      } else if (subCommand === 'set') {
+        const phase = subArgs[1];
+        if (!phase || !PHASES[phase]) {
+          console.error('Invalid or missing phase. Choose from: ' + Object.keys(PHASES).join(', '));
+          console.error('Usage: hss-ce workflow <path> set <phase> [goals]');
+          process.exit(1);
+        }
+        const goals = subArgs.slice(2).join(' ');
+        const state = setWorkflowPhase(rootDir, phase, goals);
+        console.log('\nWorkflow phase updated to: \x1b[35m\x1b[1m' + state.currentPhase.toUpperCase() + '\x1b[0m');
+        console.log('Goals: ' + state.goals);
+        console.log('Initialized ' + state.tasks.length + ' default checklist items.');
+      } else if (subCommand === 'add') {
+        const taskText = subArgs.slice(1).join(' ');
+        if (!taskText) {
+          console.error('Missing task description.');
+          console.error('Usage: hss-ce workflow <path> add "<task description>"');
+          process.exit(1);
+        }
+        const state = addWorkflowTask(rootDir, taskText);
+        console.log('\nAdded task: "' + taskText.trim() + '"');
+        console.log('Total tasks in phase: ' + state.tasks.length);
+      } else if (subCommand === 'check') {
+        const indexStr = subArgs[1];
+        if (indexStr === undefined) {
+          console.error('Missing task index.');
+          console.error('Usage: hss-ce workflow <path> check <task_index> [completed_bool]');
+          process.exit(1);
+        }
+        const index = parseInt(indexStr, 10);
+        const compVal = subArgs[2];
+        let completed = undefined;
+        if (compVal !== undefined) {
+          completed = compVal === 'true' || compVal === '1';
+        }
+        const state = toggleWorkflowTask(rootDir, index, completed);
+        const updatedTask = state.tasks[index];
+        console.log('\nTask [' + index + '] updated: [' + (updatedTask.completed ? '✅' : '⬜') + '] ' + updatedTask.text);
+      }
+      break;
+    }
+
     case 'status': {
       if (!fs.existsSync(dbPath)) {
         console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
@@ -1601,6 +1676,7 @@ Commands:
                            Flags: --port=3000
   status <path>            Check if index has drifted from the local files.
   audit <path>             Scan codebase for security vulnerabilities, secrets, and dependency issues.
+  workflow <path> <sub>    Manage active SDLC workflow phases (status, set, add, check).
   impact <path> <target>   Analyze recursive change impact blast radius for a file or symbol.
                            Flags: --depth=5 (maximum depth of traversal)
 `);

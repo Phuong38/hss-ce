@@ -132,6 +132,62 @@ If you prefer using the terminal manually, HSS-CE provides the following command
 | `hss-ce status <path>` | `hss-ce status .` | Check if index has drifted from the local files on disk (modified/missing/untracked files). |
 | `hss-ce audit <path>` | `hss-ce audit .` | Scan codebase for security vulnerabilities, hardcoded secrets, and dependency issues. Fail with exit code 1 if critical issues are found. |
 | `hss-ce impact <path> <target>` | `hss-ce impact . src/db.js` | Trace recursive change impact blast radius (importers) for a file or symbol. Add `--depth=N` flag to set max traversal depth (default 5). |
+| `hss-ce workflow <path> <sub>` | `hss-ce workflow . status` | Manage active SDLC workflow phases (status, set, add, check). |
+
+
+## Stateful SDLC Workflows
+
+HSS-CE features an integrated, stateful Software Development Life Cycle (SDLC) workflow engine.
+This engine coordinates and enforces development discipline for both human developers and autonomous coding agents.
+The engine tracks progress through six distinct development phases:
+
+1. **DEFINE**: In this phase, you define the goals, inputs, outputs, and interface structure.
+No implementation code should be written.
+2. **PLAN**: In this phase, you construct a step-by-step implementation plan and checklist.
+3. **BUILD**: In this phase, you write modular, clean implementation code and prune dead code or unused variables.
+4. **VERIFY**: In this phase, you run test suites, write unit/integration tests, and verify edge cases.
+5. **REVIEW**: In this phase, you run the HSS-CE security auditor and review the git diff for surgical correctness.
+6. **SHIP**: In this phase, you clean up scratch files, update documentation, write commit messages, and create a pull request.
+
+The active state is persisted locally inside the `.hss-ce/workflow.json` file.
+
+### Workflow Management Commands
+
+You can manage the SDLC workflow using the following subcommands:
+
+- **Check Current Status:**
+  ```bash
+  npx hss-ce workflow . status
+  ```
+  This shows the active phase, phase rules/guidelines, and the checklist of tasks.
+
+- **Set Phase and Goals:**
+  ```bash
+  npx hss-ce workflow . set <phase> "High-level goals for this phase"
+  ```
+  Use this to transition between phases (e.g., `define`, `plan`, `build`, `verify`, `review`, `ship`).
+  Transitioning to a phase automatically initializes its default checklist.
+
+- **Add Custom Task:**
+  ```bash
+  npx hss-ce workflow . add "Verify specific edge cases"
+  ```
+  Use this to append custom checklist tasks to the current phase.
+
+- **Check Off Task:**
+  ```bash
+  npx hss-ce workflow . check <task_index> [true|false]
+  ```
+  Checks off or toggles a task in the active phase checklist.
+
+### MCP Tools for Coding Agents
+
+HSS-CE exposes the workflow engine via Model Context Protocol (MCP) tools:
+
+- `workflow_status`: Retrieves the current phase, goals, guidelines, and checklist.
+- `workflow_set_phase`: Sets the active phase and optional goals.
+- `workflow_add_task`: Appends a manual task to the current phase checklist.
+- `workflow_check_task`: Marks a task as completed or incomplete.
 
 ## HSS-CE vs. 2026 Context & Agent Landscapes
 

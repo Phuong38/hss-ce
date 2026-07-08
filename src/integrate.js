@@ -53,16 +53,27 @@ This project has an active HSS-CE indexer database at \`.hss-ce/graph.db\`.
 
 #### 1. Think Before Coding
 - Stop and state assumptions before writing code.
-- Avoid overcomplicating. Present simple options first.
+- Avoid overcomplicating.
+- Present simple options first.
 
 #### 2. Simplicity First
-- Minimum code that solves the problem. No speculative features.
+- Minimum code that solves the problem.
+- No speculative features.
 - If you write 200 lines and it could be 50, rewrite it.
 - Remove any imports/variables/functions that your changes made unused.
 
 #### 3. Surgical Changes
 - Touch only what you must to fulfill the request.
-- Match existing style. Don't refactor or "improve" adjacent code that isn't broken.
+- Match existing style.
+- Don't refactor or "improve" adjacent code that isn't broken.
+
+#### 4. Stateful SDLC Workflows
+- Check the current workflow status before editing files.
+- Run \`npx hss-ce workflow . status\` or use MCP \`workflow_status\`.
+- Follow the rules and guidelines specified for the active phase.
+- Active phases are DEFINE, PLAN, BUILD, VERIFY, REVIEW, SHIP.
+- Check off completed tasks on the checklist using \`workflow_check_task\` or CLI.
+- Run \`npx hss-ce workflow . check <index> true\` to complete a task.
 
 ### Tool-First Guidelines
 - Before exploring the codebase, use HSS-CE MCP tools (\`get_compact_map\`, \`get_onboarding_tour\`) to gather structural context.
@@ -109,6 +120,23 @@ Follow these instructions to run HSS-CE tasks:
    \`\`\`sh
    GEMINI_API_KEY="your_api_key" npx hss-ce enrich .
    \`\`\`
+7. **Manage SDLC Workflow State:**
+   - To get status:
+     \`\`\`sh
+     npx hss-ce workflow . status
+     \`\`\`
+   - To transition to a new phase:
+     \`\`\`sh
+     npx hss-ce workflow . set <phase> "goals"
+     \`\`\`
+   - To add a task:
+     \`\`\`sh
+     npx hss-ce workflow . add "description"
+     \`\`\`
+   - To check off a task:
+     \`\`\`sh
+     npx hss-ce workflow . check <index> true
+     \`\`\`
 `;
   fs.writeFileSync(workflowsPath, workflowsContent, 'utf-8');
   console.log(`Created: ${workflowsPath}`);
@@ -122,6 +150,13 @@ Follow these instructions to run HSS-CE tasks:
 - **Think Before Coding**: State assumptions, push back on overcomplication.
 - **Simplicity First**: Write minimal code. Clean up imports/variables/functions that your changes make unused.
 - **Surgical Changes**: Touch only what you must. Match existing style.
+
+## Stateful SDLC Workflows
+- The project maintains an active SDLC workflow state.
+- Run \`npx hss-ce workflow . status\` or use MCP tools like \`workflow_status\` to see current phase guidelines and checklist.
+- Respect phase constraints.
+- Do not write code in DEFINE/PLAN phases.
+- Update and check off checklist items using \`npx hss-ce workflow . check <idx> true\` as they are completed.
 
 ## Tool-First Guidelines
 - Use HSS-CE MCP tools (\`get_skeleton\`, \`get_definition\`, \`get_callers\`, \`get_routes\`, \`get_compact_map\`, \`pack_context\`, \`get_onboarding_tour\`) to explore the codebase and gather structural context.
@@ -142,6 +177,13 @@ Follow these instructions to run HSS-CE tasks:
 - **Simplicity First**: Write minimal code. Clean up imports/variables/functions that your changes make unused.
 - **Surgical Changes**: Touch only what you must. Match existing style.
 
+## Stateful SDLC Workflows
+- The project maintains an active SDLC workflow state.
+- Run \`npx hss-ce workflow . status\` or use MCP tools like \`workflow_status\` to see current phase guidelines and checklist.
+- Respect phase constraints.
+- Do not write code in DEFINE/PLAN phases.
+- Update and check off checklist items using \`npx hss-ce workflow . check <idx> true\` as they are completed.
+
 ## Tool-First Guidelines
 - Use the HSS-CE MCP server tools (including \`get_onboarding_tour\`) to search and gather structural context for functions/classes.
 - To understand the project structure, run the onboarding tour: \`npx hss-ce tour .\`
@@ -159,6 +201,13 @@ Follow these instructions to run HSS-CE tasks:
 - **Think Before Coding**: State assumptions, push back on overcomplication.
 - **Simplicity First**: Write minimal code. Clean up imports/variables/functions that your changes make unused.
 - **Surgical Changes**: Touch only what you must. Match existing style.
+
+## Stateful SDLC Workflows
+- The project maintains an active SDLC workflow state.
+- Run \`npx hss-ce workflow . status\` or use MCP tools like \`workflow_status\` to see current phase guidelines and checklist.
+- Respect phase constraints.
+- Do not write code in DEFINE/PLAN phases.
+- Update and check off checklist items using \`npx hss-ce workflow . check <idx> true\` as they are completed.
 
 ## Tool-First Guidelines
 - Aider can use HSS-CE via MCP configuration.
