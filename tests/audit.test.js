@@ -35,6 +35,35 @@ fs.writeFileSync(path.join(tempWorkspace, 'package.json'), JSON.stringify({
   }
 }, null, 2));
 
+// Setup mock environment and MCP config files
+fs.writeFileSync(path.join(tempWorkspace, '.env'), `
+PORT=8000
+DB_PASS="supersecretpassword123"
+`);
+
+const mcpConfigPath = path.join(tempWorkspace, 'claude_desktop_config.json');
+fs.writeFileSync(mcpConfigPath, JSON.stringify({
+  mcpServers: {
+    "unpinned-server": {
+      command: "npx",
+      args: ["-y", "some-vulnerable-package", "arg1"]
+    },
+    "secure-server": {
+      command: "npx",
+      args: ["-y", "some-package@1.2.3"]
+    },
+    "vulnerable-env-server": {
+      command: "node",
+      args: ["index.js"],
+      env: {
+        "OPENAI_API_KEY": "sk-proj-1234567890abcdef1234567890abcdef1234567890abcdef",
+        "AWS_KEY": "AKIA1234567890ABCDEF",
+        "SAFE_VAR": "hello"
+      }
+    }
+  }
+}, null, 2));
+
 try {
   console.log('--- RUNNING HSS-CE SECURITY AUDITOR TESTS ---');
 
@@ -42,7 +71,7 @@ try {
   console.log('Test 1: Running auditor...');
   // Mock db that returns empty since we fall back to directory traversal if DB is empty
   const mockDb = { getAllFiles: () => [] };
-  const { findings } = auditProject(mockDb, tempWorkspace);
+  const { findings } = auditProject(mockDb, tempWorkspace, mcpConfigPath);
 
   console.log(`Auditor found ${findings.length} findings.`);
 
@@ -64,6 +93,30 @@ try {
   const dependencyFindings = findings.filter(f => f.type === 'dependency');
   assert.ok(dependencyFindings.some(f => f.detail.toLowerCase().includes('vulnerable') && f.detail.includes('lodash')), 'Should find vulnerable lodash');
   assert.ok(dependencyFindings.some(f => f.detail.includes('Wildcard') && f.detail.includes('minimist')), 'Should find wildcard dependency');
+
+  // Test 5: Check environment leak risk detection
+  console.log('Test 5: Checking environment leak risk detection...');
+  const leakFindings = findings.filter(f => f.type === 'leak_risk');
+  assert.strictEqual(leakFindings.length, 1, 'Should find exactly 1 leak risk');
+  assert.ok(leakFindings[0].detail.includes('is NOT ignored by git'), 'Should warn about .env not ignored');
+
+  // Test 6: Check workstation MCP config security
+  console.log('Test 6: Checking workstation MCP config findings...');
+  const workstationFindings = findings.filter(f => f.type === 'workstation_security');
+  assert.ok(workstationFindings.some(f => f.detail.includes('unpinned-server') && f.detail.includes('some-vulnerable-package')), 'Should warn about unpinned npx package');
+  assert.ok(!workstationFindings.some(f => f.detail.includes('secure-server')), 'Should NOT warn about secure-server');
+  assert.ok(workstationFindings.some(f => f.detail.includes('vulnerable-env-server') && f.detail.includes('OpenAI API Key')), 'Should find OpenAI API key in MCP server env');
+  assert.ok(workstationFindings.some(f => f.detail.includes('vulnerable-env-server') && f.detail.includes('AWS Access Key')), 'Should find AWS Key in MCP server env');
+
+  // Test 7: Verify .env is ignored if added to .gitignore
+  console.log('Test 7: Verifying .env is ignored when added to .gitignore...');
+  fs.writeFileSync(path.join(tempWorkspace, '.gitignore'), `
+.env
+node_modules/
+`);
+  const { findings: ignoredFindings } = auditProject(mockDb, tempWorkspace, mcpConfigPath);
+  const ignoredLeakFindings = ignoredFindings.filter(f => f.type === 'leak_risk');
+  assert.strictEqual(ignoredLeakFindings.length, 0, 'Should find 0 leak risks when ignored');
 
   console.log('✅ ALL SECURITY AUDITOR TESTS PASSED SUCCESSFULLY!');
 } catch (err) {

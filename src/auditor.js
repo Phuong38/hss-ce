@@ -1,12 +1,25 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import * as os from 'node:os';
 
 const AWS_REGEX = /AKIA[0-9A-Z]{16}/g;
 const OPENAI_REGEX = /sk-(?:proj-|or-v1-)?[a-zA-Z0-9]{32,}/g;
 const SLACK_REGEX = /xox[bpa]-[a-zA-Z0-9-]{10,}/g;
 const GENERIC_SECRET = /(secret|password|passwd|key|token|auth|credential|private_key|passphrase)\s*(?:=|:)\s*['"]([^'"]{8,})['"]/gi;
 
-export function auditProject(db, rootDir) {
+function getClaudeConfigPath() {
+  const home = os.homedir();
+  if (process.platform === 'darwin') {
+    return path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  } else if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+    return path.join(appData, 'Claude', 'claude_desktop_config.json');
+  } else {
+    return path.join(home, '.config', 'Claude', 'claude_desktop_config.json');
+  }
+}
+
+export function auditProject(db, rootDir, customClaudeConfigPath = null) {
   const findings = [];
   
   // 1. Audit files from database/disk
@@ -274,6 +287,158 @@ export function auditProject(db, rootDir) {
       }
     } catch (err) {
       // ignore
+    }
+  }
+
+  // 3. Audit local environment leak risk (.env files ignored or not)
+  const envFilesList = [];
+  try {
+    const rootFiles = fs.readdirSync(rootDir);
+    for (const f of rootFiles) {
+      if (f === '.env' || (f.startsWith('.env.') && !['.env.example', '.env.template', '.env.dist', '.env.defaults'].includes(f))) {
+        envFilesList.push({ path: f });
+      }
+    }
+  } catch (err) {
+    // Ignore
+  }
+
+  for (const f of files) {
+    const baseName = path.basename(f.path);
+    if ((baseName === '.env' || (baseName.startsWith('.env.') && !['.env.example', '.env.template', '.env.dist', '.env.defaults'].includes(baseName))) && !envFilesList.some(ef => ef.path === f.path)) {
+      envFilesList.push(f);
+    }
+  }
+
+  if (envFilesList.length > 0) {
+    const gitIgnoreFile = path.join(rootDir, '.gitignore');
+    let ignorePatterns = [];
+    if (fs.existsSync(gitIgnoreFile)) {
+      try {
+        const content = fs.readFileSync(gitIgnoreFile, 'utf-8');
+        ignorePatterns = content.split('\n')
+          .map(line => line.trim())
+          .filter(line => line && !line.startsWith('#'));
+      } catch (e) {
+        // Ignore
+      }
+    }
+
+    for (const envFile of envFilesList) {
+      const relPath = envFile.path;
+      const baseName = path.basename(relPath);
+
+      let isIgnored = false;
+      for (const pattern of ignorePatterns) {
+        if (pattern === baseName || pattern === relPath || pattern === `*${path.extname(baseName)}` || pattern === `${baseName}*` || pattern === '**/.env' || pattern === '*.env' || pattern === '.env*') {
+          isIgnored = true;
+          break;
+        }
+      }
+
+      if (!isIgnored) {
+        findings.push({
+          type: 'leak_risk',
+          severity: 'critical',
+          filePath: relPath,
+          line: 0,
+          detail: `Environment file "${baseName}" is NOT ignored by git. Add it to .gitignore to prevent accidental credential leak.`
+        });
+      }
+    }
+  }
+
+  // 4. Workstation MCP configuration auditing
+  const mcpConfigPath = customClaudeConfigPath || getClaudeConfigPath();
+  if (mcpConfigPath && fs.existsSync(mcpConfigPath)) {
+    try {
+      const mcpConfig = JSON.parse(fs.readFileSync(mcpConfigPath, 'utf-8'));
+      if (mcpConfig && typeof mcpConfig.mcpServers === 'object') {
+        for (const [serverName, serverSpec] of Object.entries(mcpConfig.mcpServers)) {
+          if (!serverSpec) continue;
+          
+          // Check for unpinned npx commands
+          const isNpx = serverSpec.command === 'npx' || (Array.isArray(serverSpec.args) && serverSpec.args.includes('npx'));
+          if (isNpx) {
+            const args = serverSpec.args || [];
+            const packageArg = args.find(arg => typeof arg === 'string' && !arg.startsWith('-') && arg !== 'npx');
+            if (packageArg) {
+              const hasVersionLock = /@[0-9]+\.[0-9]+\.[0-9]+/.test(packageArg);
+              if (!hasVersionLock) {
+                findings.push({
+                  type: 'workstation_security',
+                  severity: 'warning',
+                  filePath: customClaudeConfigPath ? path.relative(rootDir, mcpConfigPath) : path.basename(mcpConfigPath),
+                  line: 0,
+                  detail: `Unpinned npx package command detected in MCP server "${serverName}": "${packageArg}". Suggest pinning to a specific version (e.g. package@1.2.3) to prevent supply chain attack.`
+                });
+              }
+            }
+          }
+
+          // Check for plaintext keys/secrets in env
+          if (serverSpec.env && typeof serverSpec.env === 'object') {
+            for (const [envKey, envVal] of Object.entries(serverSpec.env)) {
+              if (typeof envVal !== 'string') continue;
+
+              if (envVal.match(AWS_REGEX)) {
+                findings.push({
+                  type: 'workstation_security',
+                  severity: 'critical',
+                  filePath: customClaudeConfigPath ? path.relative(rootDir, mcpConfigPath) : path.basename(mcpConfigPath),
+                  line: 0,
+                  detail: `AWS Access Key ID detected in MCP server "${serverName}" environment variable "${envKey}"`
+                });
+              }
+              if (envVal.match(OPENAI_REGEX)) {
+                findings.push({
+                  type: 'workstation_security',
+                  severity: 'critical',
+                  filePath: customClaudeConfigPath ? path.relative(rootDir, mcpConfigPath) : path.basename(mcpConfigPath),
+                  line: 0,
+                  detail: `OpenAI API Key detected in MCP server "${serverName}" environment variable "${envKey}"`
+                });
+              }
+              if (envVal.match(SLACK_REGEX)) {
+                findings.push({
+                  type: 'workstation_security',
+                  severity: 'critical',
+                  filePath: customClaudeConfigPath ? path.relative(rootDir, mcpConfigPath) : path.basename(mcpConfigPath),
+                  line: 0,
+                  detail: `Slack OAuth token detected in MCP server "${serverName}" environment variable "${envKey}"`
+                });
+              }
+
+              // Generic secret assignment checking in envVal
+              let secretMatch;
+              GENERIC_SECRET.lastIndex = 0;
+              const matchString = `${envKey} = "${envVal}"`;
+              while ((secretMatch = GENERIC_SECRET.exec(matchString)) !== null) {
+                const val = secretMatch[2];
+                if (
+                  !val.includes('/') &&
+                  !val.includes('\\') &&
+                  !val.startsWith('http') &&
+                  val !== 'true' &&
+                  val !== 'false' &&
+                  val.length >= 12 &&
+                  !val.includes('${')
+                ) {
+                  findings.push({
+                    type: 'workstation_security',
+                    severity: 'critical',
+                    filePath: customClaudeConfigPath ? path.relative(rootDir, mcpConfigPath) : path.basename(mcpConfigPath),
+                    line: 0,
+                    detail: `Possible hardcoded secret in MCP server "${serverName}" env variable "${envKey}"`
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (err) {
+      // Ignore config read/parse errors
     }
   }
 

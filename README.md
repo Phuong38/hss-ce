@@ -21,6 +21,7 @@ HSS-CE is **not** a magical AI assistant that writes code for you. It is a struc
 * **Precise Symbol Navigation:** Instead of performing noisy text searches (like raw `grep` or `ripgrep`), agents use structured database queries to resolve exact function definitions and caller locations.
 * **Automated Redaction (Secret Guard):** Before packing codebase files to send to LLM context, HSS-CE automatically redacts credentials, private keys, and API tokens, preventing security leaks.
 * **Security & Vulnerability Auditor:** Automatically scans workspace files for hardcoded credentials/secrets (AWS, OpenAI, Slack), dangerous execution paths (eval, child_process, Python subprocess, Go os/exec, Rust Command), and vulnerable or wildcard dependencies in `package.json` to prevent supply-chain attacks.
+It also audits workstation-wide MCP configurations (`claude_desktop_config.json`) for security vulnerabilities (like unpinned `npx` packages and plain-text API keys) and checks for unignored `.env` file leakages.
 * **Git-Aware Ignore System:** Automatically respects `.gitignore` rules in addition to local `.hssceignore` patterns, ensuring build artifacts, dependencies, and temporary files are excluded from the index.
 * **Cache-Aligned Context Packing:** Re-orders context packs to place stable components (static headers, path-sorted skeleton maps, reference files) at the beginning of the prompt, and highly dynamic variables (like system stats and token budget) at the very end. This maximizes LLM provider KV caching hits, saving up to 50%+ on prompt cost and latency.
 * **Smart JSON Crusher:** Automatically minifies, prunes, and recursively crushes generic JSON files. Slices large arrays, truncates long strings, limits large object keys, and elides deep nesting to save up to 90% of tokens on configuration and mock data files.
@@ -130,7 +131,8 @@ If you prefer using the terminal manually, HSS-CE provides the following command
 | `hss-ce pack <path>` | `hss-ce pack . --budget=2000 --format=markdown --progressive --sort=path` | Package source/config/docs files into structured XML/Markdown for LLM context, with secret redacting. Supports progressive fallback compression to skeletons and deterministic sorting. |
 | `hss-ce enrich <path>` | `hss-ce enrich .` | (Optional) Fetch AI-generated summaries via Gemini API (requires `GEMINI_API_KEY`). |
 | `hss-ce status <path>` | `hss-ce status .` | Check if index has drifted from the local files on disk (modified/missing/untracked files). |
-| `hss-ce audit <path>` | `hss-ce audit .` | Scan codebase for security vulnerabilities, hardcoded secrets, and dependency issues. Fail with exit code 1 if critical issues are found. |
+| `hss-ce audit <path>` | `hss-ce audit .` | Scan codebase for security vulnerabilities, hardcoded secrets, dependency issues, unignored `.env` file leakages, and workstation-wide MCP configuration security risks.
+Fail with exit code 1 if critical issues are found. |
 | `hss-ce impact <path> <target>` | `hss-ce impact . src/db.js` | Trace recursive change impact blast radius (importers) for a file or symbol. Add `--depth=N` flag to set max traversal depth (default 5). |
 
 ## HSS-CE vs. 2026 Context & Agent Landscapes
@@ -166,6 +168,10 @@ As of mid-2026, the AI agent ecosystem has evolved significantly. Below is a com
 * **Phase 5: Reversible Context Compression (Completed)**
     *   *Goal:* Expose `compress_content` and `retrieve_content` MCP tools to cache large log files or tool outputs inside local SQLite and return folded text with a dynamic retrieval hash.
     *   *Testing:* Verified using `tests/compression.test.js` to ensure cache integrity, log-pattern folding, and hash-based retrieval.
+*   **Phase 6: Workstation & Environment Security Auditing (Completed)**
+    *   *Goal:* Integrate checks for workstation-level MCP configurations (`claude_desktop_config.json`) and project environment variables to detect unpinned package risks and plain-text credential leaks.
+    *   *Testing:* Verified using `tests/audit.test.js` to ensure robust error logging, version lock validation, and `.gitignore` integration.
+
 
 ---
 
