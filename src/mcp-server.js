@@ -406,6 +406,14 @@ export async function runMcpServer(dbPath, rootDir) {
             },
             required: ['hash']
           }
+        },
+        {
+          name: 'get_drift_impact',
+          description: 'Analyze AST-aware codebase drift from files on disk and evaluate potential breakage risks for downstream callers.',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
         }
       ]
     };
@@ -1318,6 +1326,19 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
               {
                 type: 'text',
                 text: original
+              }
+            ]
+          };
+        }
+
+        case 'get_drift_impact': {
+          const indexer = new CodeIndexer(db, rootDir);
+          const impact = indexer.getDriftImpact();
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(impact, null, 2)
               }
             ]
           };

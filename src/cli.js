@@ -1563,6 +1563,59 @@ node src/cli.js mcp .
       break;
     }
 
+    case 'drift-impact': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      
+      const db = new CodeDatabase(dbPath);
+      const indexer = new CodeIndexer(db, rootDir);
+      
+      const impact = indexer.getDriftImpact();
+      
+      console.log(`\n=== AST-AWARE DRIFT & COMPATIBILITY IMPACT REPORT ===`);
+      console.log(`Index Drifted: ${impact.isStale ? 'YES' : 'NO'}`);
+      console.log(`Stale Files on Disk: ${impact.staleFiles.length}`);
+      console.log(`Missing Files (Deleted): ${impact.missingFiles.length}`);
+      console.log(`Untracked Files (New): ${impact.untrackedFiles.length}`);
+      
+      if (impact.modifiedFiles.length > 0) {
+        console.log(`\nModified Files & Symbol Changes:`);
+        impact.modifiedFiles.forEach(fileChange => {
+          console.log(`📄 File: ${fileChange.filePath}`);
+          if (fileChange.added.length > 0) {
+            console.log(`  Added Symbols:`);
+            fileChange.added.forEach(sym => console.log(`    + [${sym.type.toUpperCase()}] ${sym.signature || sym.name}`));
+          }
+          if (fileChange.deleted.length > 0) {
+            console.log(`  Deleted Symbols:`);
+            fileChange.deleted.forEach(sym => console.log(`    - [${sym.type.toUpperCase()}] ${sym.signature || sym.name}`));
+          }
+          if (fileChange.modified.length > 0) {
+            console.log(`  Modified Signatures:`);
+            fileChange.modified.forEach(sym => {
+              console.log(`    * [${sym.type.toUpperCase()}] ${sym.name}`);
+              console.log(`      Old: ${sym.oldSignature}`);
+              console.log(`      New: ${sym.newSignature}`);
+            });
+          }
+        });
+      }
+      
+      if (impact.breakageRisks.length > 0) {
+        console.log(`\n⚠️  BREAKAGE RISKS (Downstream Callers affected by deletions or signature changes):`);
+        impact.breakageRisks.forEach(risk => {
+          console.log(`🚨 [File: ${risk.callerFile}] relies on "${risk.symbolUsed}" (defined in "${risk.definedInFile}")`);
+          console.log(`   Reason: ${risk.reason.toUpperCase()} of affected symbol: "${risk.affectedSymbol}"`);
+        });
+      } else if (impact.isStale) {
+        console.log(`\n✅ No downstream breakages or caller risks detected for modified/deleted symbols.`);
+      }
+      
+      break;
+    }
+
     default:
       console.error(`Unknown command: ${command}`);
       printUsage();
@@ -1603,6 +1656,7 @@ Commands:
   audit <path>             Scan codebase for security vulnerabilities, secrets, and dependency issues.
   impact <path> <target>   Analyze recursive change impact blast radius for a file or symbol.
                            Flags: --depth=5 (maximum depth of traversal)
+  drift-impact <path>      Analyze AST-aware drift and find potential breakage risks for downstream callers.
 `);
 }
 

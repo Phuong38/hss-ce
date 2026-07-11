@@ -345,6 +345,146 @@ export class CodeIndexer {
     };
   }
 
+  getDriftImpact() {
+    const drift = this.checkDrift();
+    const modifiedFiles = [];
+    const addedSymbols = [];
+    const deletedSymbols = [];
+    const modifiedSymbols = [];
+    const breakageRisks = new Map();
+
+    const addBreakageRisk = (callerFile, symbolUsed, reason, affectedSymbol, definedInFile) => {
+      const key = `${callerFile}:${symbolUsed}`;
+      if (!breakageRisks.has(key)) {
+        breakageRisks.set(key, {
+          callerFile,
+          symbolUsed,
+          reason,
+          affectedSymbol,
+          definedInFile
+        });
+      }
+    };
+
+    for (const relativePath of drift.staleFiles) {
+      const filePath = path.resolve(this.rootDir, relativePath);
+      
+      const dbSymbols = this.db.db.prepare('SELECT name, type, signature, start_line, end_line FROM symbols WHERE file_path = ?;').all(relativePath);
+      const dbSymbolsMap = new Map();
+      for (const sym of dbSymbols) {
+        dbSymbolsMap.set(`${sym.name}:${sym.type}`, sym);
+      }
+
+      let parsedSymbols = [];
+      try {
+        const parsed = parseFile(filePath);
+        parsedSymbols = parsed.symbols || [];
+      } catch (err) {
+        // parsing failed or syntax error
+      }
+      
+      const parsedSymbolsMap = new Map();
+      for (const sym of parsedSymbols) {
+        parsedSymbolsMap.set(`${sym.name}:${sym.type}`, sym);
+      }
+
+      const fileChanges = {
+        filePath: relativePath,
+        added: [],
+        deleted: [],
+        modified: []
+      };
+
+      for (const sym of parsedSymbols) {
+        const key = `${sym.name}:${sym.type}`;
+        const oldSym = dbSymbolsMap.get(key);
+        if (!oldSym) {
+          fileChanges.added.push({
+            name: sym.name,
+            type: sym.type,
+            signature: sym.signature
+          });
+          addedSymbols.push({ filePath: relativePath, name: sym.name, type: sym.type, signature: sym.signature });
+        } else if (oldSym.signature !== sym.signature) {
+          fileChanges.modified.push({
+            name: sym.name,
+            type: sym.type,
+            oldSignature: oldSym.signature,
+            newSignature: sym.signature
+          });
+          modifiedSymbols.push({
+            filePath: relativePath,
+            name: sym.name,
+            type: sym.type,
+            oldSignature: oldSym.signature,
+            newSignature: sym.signature
+          });
+          
+          const callers = this.db.getCallers(sym.name);
+          for (const caller of callers) {
+            addBreakageRisk(caller.file_path, caller.symbol, 'signature_modified', sym.name, relativePath);
+          }
+        }
+      }
+
+      for (const oldSym of dbSymbols) {
+        const key = `${oldSym.name}:${oldSym.type}`;
+        if (!parsedSymbolsMap.has(key)) {
+          fileChanges.deleted.push({
+            name: oldSym.name,
+            type: oldSym.type,
+            signature: oldSym.signature
+          });
+          deletedSymbols.push({ filePath: relativePath, name: oldSym.name, type: oldSym.type, signature: oldSym.signature });
+
+          const callers = this.db.getCallers(oldSym.name);
+          for (const caller of callers) {
+            addBreakageRisk(caller.file_path, caller.symbol, 'symbol_deleted', oldSym.name, relativePath);
+          }
+        }
+      }
+
+      if (fileChanges.added.length > 0 || fileChanges.deleted.length > 0 || fileChanges.modified.length > 0) {
+        modifiedFiles.push(fileChanges);
+      }
+    }
+
+    for (const relativePath of drift.missingFiles) {
+      const dbSymbols = this.db.db.prepare('SELECT name, type, signature FROM symbols WHERE file_path = ?;').all(relativePath);
+      
+      for (const oldSym of dbSymbols) {
+        deletedSymbols.push({
+          filePath: relativePath,
+          name: oldSym.name,
+          type: oldSym.type,
+          signature: oldSym.signature
+        });
+
+        const callers = this.db.getCallers(oldSym.name);
+        for (const caller of callers) {
+          addBreakageRisk(caller.file_path, caller.symbol, 'file_deleted', oldSym.name, relativePath);
+        }
+      }
+
+      const directImporters = this.db.db.prepare('SELECT from_file, symbol FROM dependencies WHERE to_file = ?;').all(relativePath);
+      for (const imp of directImporters) {
+        addBreakageRisk(imp.from_file, imp.symbol || '*', 'file_deleted', '*', relativePath);
+      }
+    }
+
+    return {
+      isStale: drift.isStale,
+      staleFiles: drift.staleFiles,
+      missingFiles: drift.missingFiles,
+      untrackedFiles: drift.untrackedFiles,
+      modifiedFiles,
+      addedSymbols,
+      deletedSymbols,
+      modifiedSymbols,
+      breakageRisks: Array.from(breakageRisks.values())
+    };
+  }
+
   watch(options = {}, onSyncComplete = null) {
     console.log(`Starting real-time file watcher in: ${this.rootDir}`);
     
