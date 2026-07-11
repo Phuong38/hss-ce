@@ -120,6 +120,81 @@ export function funC() {
   assert.strictEqual(limitedImpact.impactedFiles.length, 1);
   assert.strictEqual(limitedImpact.impactedFiles[0].filePath, 'fileB.js');
 
+  // Test 8: AST-Aware Drift Impact - Initial Clean State
+  console.log('Test 8: Running getDriftImpact on clean workspace...');
+  fs.writeFileSync(fileC, `
+export function funC() {
+  console.log('original');
+}
+  `);
+  if (fs.existsSync(fileD)) fs.unlinkSync(fileD);
+  indexer.index(true);
+  
+  let driftImpact = indexer.getDriftImpact();
+  assert.strictEqual(driftImpact.isStale, false);
+  assert.strictEqual(driftImpact.modifiedFiles.length, 0);
+  assert.strictEqual(driftImpact.addedSymbols.length, 0);
+  assert.strictEqual(driftImpact.deletedSymbols.length, 0);
+  assert.strictEqual(driftImpact.modifiedSymbols.length, 0);
+  assert.strictEqual(driftImpact.breakageRisks.length, 0);
+
+  // Test 9: AST-Aware Drift Impact - Symbol Addition
+  console.log('Test 9: Testing symbol addition in getDriftImpact...');
+  fs.writeFileSync(fileC, `
+export function funC() {
+  console.log('original');
+}
+export function newFunc() {}
+  `);
+  driftImpact = indexer.getDriftImpact();
+  assert.strictEqual(driftImpact.isStale, true);
+  assert.strictEqual(driftImpact.modifiedFiles.length, 1);
+  assert.strictEqual(driftImpact.modifiedFiles[0].added.length, 1);
+  assert.strictEqual(driftImpact.modifiedFiles[0].added[0].name, 'newFunc');
+  assert.strictEqual(driftImpact.addedSymbols.length, 1);
+  assert.strictEqual(driftImpact.addedSymbols[0].name, 'newFunc');
+  assert.strictEqual(driftImpact.breakageRisks.length, 0);
+
+  // Test 10: AST-Aware Drift Impact - Symbol Deletion
+  console.log('Test 10: Testing symbol deletion in getDriftImpact...');
+  fs.writeFileSync(fileC, `
+// funC is deleted
+  `);
+  driftImpact = indexer.getDriftImpact();
+  assert.strictEqual(driftImpact.isStale, true);
+  assert.ok(driftImpact.deletedSymbols.some(s => s.name === 'funC'));
+  assert.ok(driftImpact.breakageRisks.length > 0);
+  const deletedRisk = driftImpact.breakageRisks.find(r => r.callerFile === 'fileB.js' && r.symbolUsed === 'funC');
+  assert.ok(deletedRisk);
+  assert.strictEqual(deletedRisk.reason, 'symbol_deleted');
+
+  // Test 11: AST-Aware Drift Impact - Signature Modification
+  console.log('Test 11: Testing signature modification in getDriftImpact...');
+  fs.writeFileSync(fileC, `
+export function funC(param1, param2) {
+  console.log('signature changed');
+}
+  `);
+  driftImpact = indexer.getDriftImpact();
+  assert.strictEqual(driftImpact.isStale, true);
+  assert.ok(driftImpact.modifiedSymbols.some(s => s.name === 'funC'));
+  assert.ok(driftImpact.breakageRisks.length > 0);
+  const modRisk = driftImpact.breakageRisks.find(r => r.callerFile === 'fileB.js' && r.symbolUsed === 'funC');
+  assert.ok(modRisk);
+  assert.strictEqual(modRisk.reason, 'signature_modified');
+
+  // Test 12: AST-Aware Drift Impact - File Deletion
+  console.log('Test 12: Testing file deletion in getDriftImpact...');
+  fs.writeFileSync(fileC, `export function funC() {}`);
+  indexer.index(true);
+  fs.unlinkSync(fileC);
+  driftImpact = indexer.getDriftImpact();
+  assert.strictEqual(driftImpact.isStale, true);
+  assert.deepStrictEqual(driftImpact.missingFiles, ['fileC.js']);
+  assert.ok(driftImpact.breakageRisks.length > 0);
+  const fileDelRisk = driftImpact.breakageRisks.find(r => r.callerFile === 'fileB.js' && r.reason === 'file_deleted');
+  assert.ok(fileDelRisk);
+
   console.log('✅ ALL DRIFT & IMPACT TESTS PASSED SUCCESSFULLY!');
 } catch (err) {
   console.error('❌ TEST FAILURE:', err);

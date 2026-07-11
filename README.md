@@ -57,7 +57,8 @@ When you ask your agent (e.g. Claude Code or Cursor): *"Find all callers of the 
 8. Agent invokes `security_audit()` → HSS-CE performs a complete security scan of the codebase to identify dangerous APIs, secrets, and wildcard packages.
 9. Agent invokes `compress_content(content: "...")` → HSS-CE compresses large text (e.g. logs) reversibly, caching the original content in SQLite.
 10. Agent invokes `retrieve_content(hash: "HSS-CCR-...")` → HSS-CE retrieves the cached uncompressed content from SQLite.
-11. The agent reads only those specific files, completing the task with 90% fewer tokens and much higher accuracy.
+11. Agent invokes `get_drift_impact()` → HSS-CE runs AST-aware codebase drift checks and detects potential downstream caller breakages.
+12. The agent reads only those specific files, completing the task with 90% fewer tokens and much higher accuracy.
 
 ---
 
@@ -132,6 +133,7 @@ If you prefer using the terminal manually, HSS-CE provides the following command
 | `hss-ce status <path>` | `hss-ce status .` | Check if index has drifted from the local files on disk (modified/missing/untracked files). |
 | `hss-ce audit <path>` | `hss-ce audit .` | Scan codebase for security vulnerabilities, hardcoded secrets, and dependency issues. Fail with exit code 1 if critical issues are found. |
 | `hss-ce impact <path> <target>` | `hss-ce impact . src/db.js` | Trace recursive change impact blast radius (importers) for a file or symbol. Add `--depth=N` flag to set max traversal depth (default 5). |
+| `hss-ce drift-impact <path>` | `hss-ce drift-impact .` | Analyze AST-aware drift and find potential breakage risks for downstream callers. |
 
 ## HSS-CE vs. 2026 Context & Agent Landscapes
 
@@ -166,6 +168,12 @@ As of mid-2026, the AI agent ecosystem has evolved significantly. Below is a com
 * **Phase 5: Reversible Context Compression (Completed)**
     *   *Goal:* Expose `compress_content` and `retrieve_content` MCP tools to cache large log files or tool outputs inside local SQLite and return folded text with a dynamic retrieval hash.
     *   *Testing:* Verified using `tests/compression.test.js` to ensure cache integrity, log-pattern folding, and hash-based retrieval.
+* **Phase 6: Workstation & Environment Security Auditing (Completed)**
+    *   *Goal:* Integrate checks for workstation-level MCP configurations (`claude_desktop_config.json`) and project environment variables to detect unpinned package risks and plain-text credential leaks.
+    *   *Testing:* Verified using `tests/audit.test.js` to ensure robust error logging, version lock validation, and `.gitignore` integration.
+* **Phase 7: AST-Aware Drift & Compatibility Impact Analysis (Completed)**
+    *   *Goal:* Detect file alterations on disk, compare AST signatures against the indexed database, flag added/deleted/modified symbols, and trace compatibility risks for downstream callers.
+    *   *Testing:* Verified using `tests/drift_impact.test.js` covering symbol addition, deletion, signature modifications, and missing files.
 
 ---
 
