@@ -33,6 +33,21 @@ const redactSecrets = (content) => {
   return redacted;
 };
 
+export const safeResolvePath = (rootDir, inputPath) => {
+  const resolvedRoot = path.resolve(rootDir);
+  let resolvedInput;
+  if (path.isAbsolute(inputPath)) {
+    resolvedInput = path.resolve(inputPath);
+  } else {
+    resolvedInput = path.resolve(resolvedRoot, inputPath);
+  }
+  const relative = path.relative(resolvedRoot, resolvedInput);
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(`Access denied: Path lies outside workspace root: ${inputPath}`);
+  }
+  return resolvedInput;
+};
+
 function compactJsonContent(content, filePath) {
   try {
     const obj = JSON.parse(content);
@@ -533,6 +548,9 @@ export async function runMcpServer(dbPath, rootDir) {
         case 'get_compact_map': {
           const activeFiles = args?.activeFiles || null;
           if (activeFiles && activeFiles.length > 0) {
+            for (const file of activeFiles) {
+              safeResolvePath(rootDir, file);
+            }
             const indexer = new CodeIndexer(db, rootDir);
             indexer.index(false, activeFiles);
           }
@@ -585,6 +603,9 @@ export async function runMcpServer(dbPath, rootDir) {
           const progressive = args?.progressive || false;
           const sort = args?.sort || 'path';
           if (activeFiles && activeFiles.length > 0) {
+            for (const file of activeFiles) {
+              safeResolvePath(rootDir, file);
+            }
             const indexer = new CodeIndexer(db, rootDir);
             indexer.index(false, activeFiles);
           }
@@ -1152,18 +1173,11 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
             throw new Error('Both fromFile and toFile parameters are required');
           }
 
-          const getRelativePath = (p) => {
-            if (path.isAbsolute(p)) {
-              return path.relative(rootDir, p);
-            }
-            if (p.startsWith('.')) {
-              return path.relative(rootDir, path.resolve(rootDir, p));
-            }
-            return p;
-          };
+          const absFrom = safeResolvePath(rootDir, fromFile);
+          const absTo = safeResolvePath(rootDir, toFile);
 
-          const relFrom = getRelativePath(fromFile);
-          const relTo = getRelativePath(toFile);
+          const relFrom = path.relative(rootDir, absFrom);
+          const relTo = path.relative(rootDir, absTo);
 
           const pathResult = db.getDependencyPath(relFrom, relTo);
 
@@ -1193,18 +1207,8 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
             throw new Error('filePath parameter is required');
           }
 
-          const getRelativePath = (p) => {
-            if (path.isAbsolute(p)) {
-              return path.relative(rootDir, p);
-            }
-            if (p.startsWith('.')) {
-              return path.relative(rootDir, path.resolve(rootDir, p));
-            }
-            return p;
-          };
-
-          const relPath = getRelativePath(filePath);
-          const absPath = path.resolve(rootDir, relPath);
+          const absPath = safeResolvePath(rootDir, filePath);
+          const relPath = path.relative(rootDir, absPath);
 
           if (!fs.existsSync(absPath)) {
             throw new Error(`File not found: ${relPath}`);
@@ -1249,8 +1253,20 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
           }
           
           let normalizedArg = target;
-          if (fs.existsSync(path.resolve(rootDir, target))) {
-            normalizedArg = path.relative(rootDir, path.resolve(rootDir, target));
+          if (target.includes('/') || target.includes('\\') || target.startsWith('.')) {
+            const absPath = safeResolvePath(rootDir, target);
+            if (fs.existsSync(absPath)) {
+              normalizedArg = path.relative(rootDir, absPath);
+            }
+          } else {
+            try {
+              const absPath = safeResolvePath(rootDir, target);
+              if (fs.existsSync(absPath)) {
+                normalizedArg = path.relative(rootDir, absPath);
+              }
+            } catch (err) {
+              // Ignore for pure symbols that might look like paths
+            }
           }
           
           const impact = db.getChangeImpact(normalizedArg, depth);
