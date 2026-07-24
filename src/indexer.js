@@ -709,5 +709,98 @@ export class CodeIndexer {
       this.db.updateFileMetrics(file.path, comp, cIn, cOut, frag);
     }
   }
+
+  getCommunityClusters() {
+    const files = this.db.getAllFiles();
+    if (!files || files.length === 0) return [];
+
+    const dependencies = this.db.db.prepare(`SELECT * FROM dependencies;`).all();
+    
+    // Adjacency graph (undirected for cluster grouping)
+    const adj = {};
+    files.forEach(f => { adj[f.path] = new Set(); });
+    dependencies.forEach(d => {
+      if (adj[d.from_file] && adj[d.to_file]) {
+        adj[d.from_file].add(d.to_file);
+        adj[d.to_file].add(d.from_file);
+      }
+    });
+
+    const visited = new Set();
+    const clusters = [];
+
+    // Helper for BFS connected component
+    for (const f of files) {
+      if (visited.has(f.path)) continue;
+
+      const componentFiles = [];
+      const queue = [f.path];
+      visited.add(f.path);
+
+      while (queue.length > 0) {
+        const curr = queue.shift();
+        componentFiles.push(curr);
+
+        for (const neighbor of (adj[curr] || [])) {
+          if (!visited.has(neighbor)) {
+            visited.add(neighbor);
+            queue.push(neighbor);
+          }
+        }
+      }
+
+      // Build cluster info
+      const fileObjs = componentFiles.map(fp => files.find(x => x.path === fp)).filter(Boolean);
+      fileObjs.sort((a, b) => b.pagerank - a.pagerank);
+
+      const totalPageRank = fileObjs.reduce((acc, x) => acc + (x.pagerank || 1.0), 0);
+
+      // Infer cluster name from directory or top symbols
+      let dirCount = {};
+      fileObjs.forEach(x => {
+        const dir = path.dirname(x.path) || 'root';
+        dirCount[dir] = (dirCount[dir] || 0) + 1;
+      });
+
+      let dominantDir = Object.keys(dirCount).reduce((a, b) => dirCount[a] > dirCount[b] ? a : b, 'root');
+      let clusterName = dominantDir;
+      if (dominantDir === 'src' || dominantDir === '.') {
+        const topFile = fileObjs[0]?.path || '';
+        if (topFile.includes('db')) clusterName = 'Database & Storage Layer';
+        else if (topFile.includes('mcp') || topFile.includes('server')) clusterName = 'MCP & API Transport';
+        else if (topFile.includes('parser') || topFile.includes('ast')) clusterName = 'AST & Parser Engine';
+        else if (topFile.includes('cli') || topFile.includes('integrate')) clusterName = 'CLI & User Interface';
+        else clusterName = `${path.basename(topFile, path.extname(topFile))} Subsystem`;
+      } else {
+        clusterName = `${dominantDir.toUpperCase()} Subsystem`;
+      }
+
+      // Extract top exported symbols in cluster
+      const clusterFilePaths = fileObjs.map(x => x.path);
+      const placeholders = clusterFilePaths.map(() => '?').join(',');
+      let topSymbols = [];
+      try {
+        const stmt = this.db.db.prepare(`SELECT name, type, signature, file_path FROM symbols WHERE file_path IN (${placeholders}) LIMIT 10`);
+        topSymbols = stmt.all(...clusterFilePaths);
+      } catch {}
+
+      clusters.push({
+        id: `cluster-${clusters.length + 1}`,
+        name: clusterName,
+        fileCount: fileObjs.length,
+        totalPageRank: parseFloat(totalPageRank.toFixed(3)),
+        files: fileObjs.map(x => ({
+          path: x.path,
+          layer: x.layer,
+          pagerank: parseFloat(x.pagerank.toFixed(3))
+        })),
+        primarySymbols: topSymbols.map(s => `${s.name} (${s.type})`)
+      });
+    }
+
+    clusters.sort((a, b) => b.totalPageRank - a.totalPageRank);
+    return clusters;
+  }
 }
+
 

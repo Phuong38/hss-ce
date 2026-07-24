@@ -6,6 +6,7 @@ import { CodeIndexer } from './indexer.js';
 import * as crypto from 'node:crypto';
 import { stripComments, generateSkeletonContent, compressText } from './parser.js';
 import { auditProject } from './auditor.js';
+import { packDiffContext } from './diff-packer.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 
@@ -425,6 +426,49 @@ export async function runMcpServer(dbPath, rootDir) {
         {
           name: 'get_drift_impact',
           description: 'Analyze AST-aware codebase drift from files on disk and evaluate potential breakage risks for downstream callers.',
+          inputSchema: {
+            type: 'object',
+            properties: {}
+          }
+        },
+        {
+          name: 'pack_diff_context',
+          description: 'Pack modified git files, git diff text, and upstream blast-radius skeletons into structured context under a token budget.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              budget: {
+                type: 'integer',
+                description: 'Token budget for diff context pack (default 2000)',
+                default: 2000
+              },
+              targetBranch: {
+                type: 'string',
+                description: 'Target git branch to diff against (default "main")',
+                default: 'main'
+              },
+              format: {
+                type: 'string',
+                description: 'Output format: "xml" or "markdown" (default "xml")',
+                enum: ['xml', 'markdown'],
+                default: 'xml'
+              },
+              noComments: {
+                type: 'boolean',
+                description: 'Strip comments from packaged files (default false)',
+                default: false
+              },
+              includeUntracked: {
+                type: 'boolean',
+                description: 'Include untracked new files in diff pack (default true)',
+                default: true
+              }
+            }
+          }
+        },
+        {
+          name: 'get_community_clusters',
+          description: 'Get hierarchical community clusters of files grouped by call-graph edge density and import coupling (inspired by Graphify graph modularization).',
           inputSchema: {
             type: 'object',
             properties: {}
@@ -1355,6 +1399,37 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
               {
                 type: 'text',
                 text: JSON.stringify(impact, null, 2)
+              }
+            ]
+          };
+        }
+
+        case 'pack_diff_context': {
+          const packResult = await packDiffContext(db, rootDir, {
+            budget: args?.budget || 2000,
+            targetBranch: args?.targetBranch || 'main',
+            format: args?.format || 'xml',
+            noComments: args?.noComments || false,
+            includeUntracked: args?.includeUntracked !== false
+          });
+          return {
+            content: [
+              {
+                type: 'text',
+                text: packResult.content
+              }
+            ]
+          };
+        }
+
+        case 'get_community_clusters': {
+          const indexer = new CodeIndexer(db, rootDir);
+          const clusters = indexer.getCommunityClusters();
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(clusters, null, 2)
               }
             ]
           };

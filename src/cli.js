@@ -5,6 +5,7 @@ import { CodeIndexer } from './indexer.js';
 import { runMcpServer } from './mcp-server.js';
 import { stripComments, generateSkeletonContent } from './parser.js';
 import { auditProject } from './auditor.js';
+import { packDiffContext } from './diff-packer.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 
@@ -1616,6 +1617,31 @@ node src/cli.js mcp .
       break;
     }
 
+    case 'cluster':
+    case 'clusters': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath);
+      const indexer = new CodeIndexer(db, rootDir);
+      const clusters = indexer.getCommunityClusters();
+
+      console.log(`\n=== HIERARCHICAL MODULE COMMUNITY CLUSTERS (${clusters.length} Clusters) ===\n`);
+      clusters.forEach(c => {
+        console.log(`📦 [${c.id.toUpperCase()}] ${c.name} (${c.fileCount} Files | Total PageRank: ${c.totalPageRank})`);
+        if (c.primarySymbols && c.primarySymbols.length > 0) {
+          console.log(`   Key Symbols: ${c.primarySymbols.slice(0, 5).join(', ')}`);
+        }
+        console.log(`   Files:`);
+        c.files.forEach(f => {
+          console.log(`     - [${f.pagerank.toFixed(3)}] ${f.path} (${f.layer})`);
+        });
+        console.log('');
+      });
+      break;
+    }
+
     default:
       console.error(`Unknown command: ${command}`);
       printUsage();
@@ -1637,6 +1663,7 @@ Commands:
                            Flags: --debounce=300 (delay in ms before re-indexing)
   map <path>               Print cached skeleton map (PageRank ordered).
                            Flags: --compact (elide to signatures under budget), --budget=1000
+  cluster <path>           Print hierarchical community clusters of files grouped by call-graph density.
   query <path> <symbol>    Lookup definition and callers for a symbol.
   path <path> <from> <to>  Find import path chain from one file to another.
   search <path> <query>    Fuzzy search symbol names matching query pattern.
@@ -1646,6 +1673,8 @@ Commands:
   doc <path>               Generate README.md documentation with Mermaid graph.
   pack <path>              Pack files into structured XML under a token budget.
                            Flags: --budget=1000, --output=file.txt, --no-comments, --compact, --progressive, --sort=pagerank|path
+  pack-diff <path>         Pack changed files and their blast radius context under budget.
+                           Flags: --budget=2000, --branch=main, --format=xml|markdown, --no-comments, --no-untracked
   enrich <path>            Enrich codebase index with AI-generated summaries.
                            Flags: --key=api_key (or set GEMINI_API_KEY), --force
   tour <path>              Generate step-by-step codebase onboarding tour.
