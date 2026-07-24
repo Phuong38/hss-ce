@@ -136,10 +136,13 @@ If you prefer using the terminal manually, HSS-CE provides the following command
 | `hss-ce audit <path>` | `hss-ce audit .` | Scan codebase for security vulnerabilities, hardcoded secrets, and dependency issues. Fail with exit code 1 if critical issues are found. |
 | `hss-ce impact <path> <target>` | `hss-ce impact . src/db.js` | Trace recursive change impact blast radius (importers) for a file or symbol. Add `--depth=N` flag to set max traversal depth (default 5). |
 | `hss-ce drift-impact <path>` | `hss-ce drift-impact .` | Analyze AST-aware drift and find potential breakage risks for downstream callers. |
+| `hss-ce cluster <path>` | `hss-ce cluster .` | Discover community clusters in the codebase dependency graph using import coupling. |
+| `hss-ce pack-diff <path>` | `hss-ce pack-diff .` | Package uncommitted git diffs together with blast radius impact context for code reviews. |
 
 ## HSS-CE vs. 2026 Context & Agent Landscapes
 
-As of mid-2026, the AI agent ecosystem has evolved significantly. Below is a comparative analysis of HSS-CE against leading context and agent frameworks, along with our roadmap inspired by their architectures:
+As of mid-2026, the AI agent ecosystem has evolved significantly.
+Below is a comparative analysis of HSS-CE against leading context and agent frameworks, along with our roadmap inspired by their architectures:
 
 ### 1. Comparative Analysis
 
@@ -155,6 +158,7 @@ As of mid-2026, the AI agent ecosystem has evolved significantly. Below is a com
 *   **Tree-sitter AST Parsing:** CodeGraph demonstrates that transitioning from regex parsing to Tree-sitter AST parsing significantly improves symbol resolution accuracy and cross-file import tracking, particularly for complex JS/TS/Python syntax.
 *   **Context-Compressed Retrieval (CCR) & KV Caching:** Headroom's prefix alignment and JSON `SmartCrusher` show that optimization of LLM prompt caches is a critical factor in latency and cost reduction.
 *   **Semantic Local Search:** Claude-Context's use of embeddings highlights the value of semantic search, which HSS-CE can adopt locally via lightweight libraries like `sqlite-vss` to avoid external API calls.
+*   **Hierarchical Clustering:** Modular partitioning inspired by Graphify structures large codebases into auto-detected functional subsystems.
 
 ### 3. HSS-CE Future Roadmap & Implementation Plan
 *   **Phase 1: AST-Aware & Language-Specific Parsing (Completed for JS/TS, Python, Go, and Rust)**
@@ -165,17 +169,23 @@ As of mid-2026, the AI agent ecosystem has evolved significantly. Below is a com
     *   *Goal:* Implement deterministic prompt formatting to lock stable context chunks (e.g. static headers, skeleton structures, and reference files sorted by path) at the beginning of prompt outputs, while moving highly dynamic variables (like total/active file counts and budget) to the footer.
 *   **Phase 3: Real-Time Sync Watcher (Completed)**
     *   *Goal:* Add a local file watcher using `chokidar` to automatically sync SQLite `.hss-ce/graph.db` on file change events.
-*  * **Phase 4: Smart JSON Crusher (Completed)**
+*   **Phase 4: Smart JSON Crusher (Completed)**
     *   *Goal:* Recursively prune, slice, and compress nested JSON objects, arrays, and long strings under token budget constraints to save up to 90% of tokens on configuration and mock data files.
-* **Phase 5: Reversible Context Compression (Completed)**
+*   **Phase 5: Reversible Context Compression (Completed)**
     *   *Goal:* Expose `compress_content` and `retrieve_content` MCP tools to cache large log files or tool outputs inside local SQLite and return folded text with a dynamic retrieval hash.
     *   *Testing:* Verified using `tests/compression.test.js` to ensure cache integrity, log-pattern folding, and hash-based retrieval.
-* **Phase 6: Workstation & Environment Security Auditing (Completed)**
+*   **Phase 6: Workstation & Environment Security Auditing (Completed)**
     *   *Goal:* Integrate checks for workstation-level MCP configurations (`claude_desktop_config.json`) and project environment variables to detect unpinned package risks and plain-text credential leaks.
     *   *Testing:* Verified using `tests/audit.test.js` to ensure robust error logging, version lock validation, and `.gitignore` integration.
-* **Phase 7: AST-Aware Drift & Compatibility Impact Analysis (Completed)**
+*   **Phase 7: AST-Aware Drift & Compatibility Impact Analysis (Completed)**
     *   *Goal:* Detect file alterations on disk, compare AST signatures against the indexed database, flag added/deleted/modified symbols, and trace compatibility risks for downstream callers.
     *   *Testing:* Verified using `tests/drift_impact.test.js` covering symbol addition, deletion, signature modifications, and missing files.
+*   **Phase 8: Hierarchical Module Community Clusters (Completed)**
+    *   *Goal:* Automatically partition files in the dependency graph into functional community clusters based on import coupling metrics.
+    *   *Testing:* Verified using `tests/community_clusters.test.js` to ensure accurate cluster discovery and naming.
+*   **Phase 9: Diff & Blast Radius MCP Context Packing (Completed)**
+    *   *Goal:* Enable AI agents to package modified git diffs with affected callers into token-budgeted XML/Markdown prompts for pull request reviews and pre-commit audits.
+    *   *Testing:* Verified using `tests/community_clusters.test.js` and CLI integration tests.
 
 ---
 
