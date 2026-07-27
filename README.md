@@ -26,6 +26,8 @@ This prevents coding agents from escaping the sandbox via relative path traversa
 * **Git-Aware Ignore System:** Automatically respects `.gitignore` rules in addition to local `.hssceignore` patterns, ensuring build artifacts, dependencies, and temporary files are excluded from the index.
 * **Cache-Aligned Context Packing:** Re-orders context packs to place stable components (static headers, path-sorted skeleton maps, reference files) at the beginning of the prompt, and highly dynamic variables (like system stats and token budget) at the very end. This maximizes LLM provider KV caching hits, saving up to 50%+ on prompt cost and latency.
 * **Smart JSON Crusher:** Automatically minifies, prunes, and recursively crushes generic JSON files. Slices large arrays, truncates long strings, limits large object keys, and elides deep nesting to save up to 90% of tokens on configuration and mock data files.
+* **Agentic Skills & Procedural DSL Engine:** Automatically scans and indexes `.agents/skills`, `.claude/skills`, `.cursor/rules`, and `SKILL.md` workflow files. Exposes `search_skills`, `get_skill`, and an interactive `execute_dsl` sandbox so AI agents can query procedural guidelines and execute single-round-trip code queries against HSS-CE.
+* **Dynamic Agent Session Memory:** Exposes `remember_session_context` and `get_session_memory` MCP tools. AI agents can store persistent notes, architectural decisions, and bug insights linked to specific files or symbols, maintaining context across sessions.
 * **Lazy Content Retrieval (CCR):** Exposes a `read_file_content` MCP tool so agents can receive lightweight codebase skeletons first and load full contents dynamically on-demand, enabling lossless token efficiency.
 * **Reversible Context Compression (CCR):** Exposes `compress_content` and `retrieve_content` MCP tools.
 Coding agents can compress long outputs (such as build logs or test outputs) and retrieve the original contents reversibly.
@@ -138,6 +140,11 @@ If you prefer using the terminal manually, HSS-CE provides the following command
 | `hss-ce drift-impact <path>` | `hss-ce drift-impact .` | Analyze AST-aware drift and find potential breakage risks for downstream callers. |
 | `hss-ce cluster <path>` | `hss-ce cluster .` | Discover community clusters in the codebase dependency graph using import coupling. |
 | `hss-ce pack-diff <path>` | `hss-ce pack-diff .` | Package uncommitted git diffs together with blast radius impact context for code reviews. |
+| `hss-ce skills <path> [query]` | `hss-ce skills . deploy` | Search or list indexed agent skills, rules, and procedures. |
+| `hss-ce skill <path> <name>` | `hss-ce skill . deploy-pipeline` | Print full markdown instructions and metadata for a skill. |
+| `hss-ce dsl <path> <script>` | `hss-ce dsl . script.js` | Execute a Code-First DSL script against the index in a single round-trip. |
+| `hss-ce remember <path> <t> <m>` | `hss-ce remember . src/db.js "SQLite init"` | Store persistent session memory linked to a target file or symbol. Add `--category=...` flag. |
+| `hss-ce memories <path> [target]` | `hss-ce memories . src/db.js` | Query stored agent session memories by target file or symbol. |
 
 ## HSS-CE vs. 2026 Context & Agent Landscapes
 
@@ -186,6 +193,9 @@ Below is a comparative analysis of HSS-CE against leading context and agent fram
 *   **Phase 9: Diff & Blast Radius MCP Context Packing (Completed)**
     *   *Goal:* Enable AI agents to package modified git diffs with affected callers into token-budgeted XML/Markdown prompts for pull request reviews and pre-commit audits.
     *   *Testing:* Verified using `tests/community_clusters.test.js` and CLI integration tests.
+*   **Phase 10: Agentic Skills & Code-First DSL Engine with Session Memory (Completed)**
+    *   *Goal:* Index procedural markdown skills/rules, expose code-first DSL execution context for agents, and enable persistent session memory storage linked to code entities.
+    *   *Testing:* Verified using `tests/agentic_skills_dsl.test.js` covering skill frontmatter parsing, sandbox DSL execution, and memory persistence.
 
 ---
 

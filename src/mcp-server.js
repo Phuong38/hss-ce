@@ -7,6 +7,7 @@ import * as crypto from 'node:crypto';
 import { stripComments, generateSkeletonContent, compressText } from './parser.js';
 import { auditProject } from './auditor.js';
 import { packDiffContext } from './diff-packer.js';
+import { executeCodeDsl } from './dsl-engine.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 
@@ -472,6 +473,105 @@ export async function runMcpServer(dbPath, rootDir) {
           inputSchema: {
             type: 'object',
             properties: {}
+          }
+        },
+        {
+          name: 'search_skills',
+          description: 'Search for indexed agent skills, workflows, and rule procedures (YAML frontmatter + markdown).',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              query: {
+                type: 'string',
+                description: 'Search query for skill names, triggers, tags, or description'
+              }
+            },
+            required: ['query']
+          }
+        },
+        {
+          name: 'get_skill',
+          description: 'Retrieve full markdown skill instructions and metadata by exact skill name.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                description: 'The exact name of the skill to retrieve'
+              }
+            },
+            required: ['name']
+          }
+        },
+        {
+          name: 'execute_dsl',
+          description: 'Execute a Code-First JS/DSL script against HSS database engine in a single round-trip.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              script: {
+                type: 'string',
+                description: 'JavaScript code snippet accessing HSS API (e.g. HSS.getSkeleton(), HSS.searchSymbols("foo"), HSS.getChangeImpact("bar"))'
+              }
+            },
+            required: ['script']
+          }
+        },
+        {
+          name: 'remember_session_context',
+          description: 'Store persistent agent session memory, architectural note, or bug insight linked to a file or symbol.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              targetPath: {
+                type: 'string',
+                description: 'Optional file path target (e.g. "src/db.js")'
+              },
+              symbolName: {
+                type: 'string',
+                description: 'Optional symbol name target (e.g. "CodeDatabase")'
+              },
+              category: {
+                type: 'string',
+                description: 'Memory category (default "note", e.g. "architecture", "bugfix", "warning")',
+                default: 'note'
+              },
+              memoryText: {
+                type: 'string',
+                description: 'Detailed memory note content to store'
+              },
+              conversationId: {
+                type: 'string',
+                description: 'Optional conversation ID'
+              }
+            },
+            required: ['memoryText']
+          }
+        },
+        {
+          name: 'get_session_memory',
+          description: 'Query stored agent session memories by target file, symbol name, or category.',
+          inputSchema: {
+            type: 'object',
+            properties: {
+              targetPath: {
+                type: 'string',
+                description: 'Filter by target file path'
+              },
+              symbolName: {
+                type: 'string',
+                description: 'Filter by target symbol name'
+              },
+              category: {
+                type: 'string',
+                description: 'Filter by category'
+              },
+              limit: {
+                type: 'integer',
+                description: 'Maximum records to return (default 50)',
+                default: 50
+              }
+            }
           }
         }
       ]
@@ -1430,6 +1530,75 @@ ${dependencies.length > 0 ? dependencies.map(d => `    <dependency file="${d.to_
               {
                 type: 'text',
                 text: JSON.stringify(clusters, null, 2)
+              }
+            ]
+          };
+        }
+
+        case 'search_skills': {
+          const query = args?.query;
+          if (!query) throw new Error('Query parameter is required');
+          const skills = db.searchSkills(query);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: skills.length > 0 ? JSON.stringify(skills, null, 2) : `No skills matching "${query}" found.`
+              }
+            ]
+          };
+        }
+
+        case 'get_skill': {
+          const name = args?.name;
+          if (!name) throw new Error('Skill name is required');
+          const skill = db.getSkill(name);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: skill ? JSON.stringify(skill, null, 2) : `Skill "${name}" not found.`
+              }
+            ]
+          };
+        }
+
+        case 'execute_dsl': {
+          const script = args?.script;
+          if (!script) throw new Error('Script parameter is required');
+          const result = executeCodeDsl(db, rootDir, script);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify(result, null, 2)
+              }
+            ]
+          };
+        }
+
+        case 'remember_session_context': {
+          const { targetPath, symbolName, category = 'note', memoryText, conversationId } = args || {};
+          if (!memoryText) throw new Error('memoryText parameter is required');
+          db.addSessionMemory(targetPath || null, symbolName || null, category, memoryText, conversationId || null);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `Session memory stored successfully.`
+              }
+            ]
+          };
+        }
+
+        case 'get_session_memory': {
+          const { targetPath, symbolName, category, limit = 50 } = args || {};
+          const memories = db.getSessionMemories(targetPath || null, symbolName || null, category || null, limit);
+          return {
+            content: [
+              {
+                type: 'text',
+                text: memories.length > 0 ? JSON.stringify(memories, null, 2) : `No session memories found for specified criteria.`
               }
             ]
           };
