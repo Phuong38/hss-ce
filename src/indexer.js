@@ -2,7 +2,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
-import { parseFile, determineLayer } from './parser.js';
+import { parseFile, parseSkillFile, determineLayer } from './parser.js';
 import { calculatePageRank } from './pagerank.js';
 import chokidar from 'chokidar';
 
@@ -304,7 +304,56 @@ export class CodeIndexer {
     console.log('Calculating PageRank scores...');
     this._recalculateMetrics(personalization);
 
+    // Index agent skills
+    this.scanSkills();
+
     console.log('Indexing completed successfully.');
+  }
+
+  scanSkills() {
+    try {
+      const findSkillsInDir = (dir) => {
+        if (!fs.existsSync(dir)) return [];
+        let results = [];
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        for (const entry of entries) {
+          const fullPath = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            if (!['node_modules', '.git', 'dist', 'build', '.venv'].includes(entry.name)) {
+              results = results.concat(findSkillsInDir(fullPath));
+            }
+          } else if (entry.isFile() && (entry.name.endsWith('.md') || entry.name.endsWith('.markdown'))) {
+            const lowerName = entry.name.toLowerCase();
+            const relPath = path.relative(this.rootDir, fullPath);
+            if (
+              lowerName === 'skill.md' ||
+              relPath.includes('.agents/skills') ||
+              relPath.includes('.claude/skills') ||
+              relPath.includes('.cursor/rules') ||
+              relPath.includes('skills/') ||
+              relPath.includes('rules/')
+            ) {
+              results.push(fullPath);
+            }
+          }
+        }
+        return results;
+      };
+
+      const skillFiles = findSkillsInDir(this.rootDir);
+      for (const sf of skillFiles) {
+        try {
+          const relPath = path.relative(this.rootDir, sf);
+          const content = fs.readFileSync(sf, 'utf-8');
+          const parsed = parseSkillFile(relPath, content);
+          this.db.saveSkill(parsed.name, relPath, parsed.description, parsed.triggers, parsed.content, parsed.tags);
+        } catch (err) {
+          console.error(`Failed to parse skill file ${sf}:`, err.message);
+        }
+      }
+    } catch (err) {
+      console.error('Failed to scan skills:', err.message);
+    }
   }
 
   checkDrift() {

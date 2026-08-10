@@ -1041,4 +1041,59 @@ export function compressText(content, hashKey, ratio = 0.5) {
   return foldedLines.join('\n');
 }
 
+export function parseSkillFile(filePath, fileContent) {
+  const normContent = fileContent.replace(/\r\n/g, '\n');
+  let name = path.basename(filePath, path.extname(filePath));
+  if (name.toLowerCase() === 'skill' || name.toLowerCase() === 'readme') {
+    const parentDir = path.basename(path.dirname(filePath));
+    if (parentDir && parentDir !== '.' && parentDir !== 'skills') {
+      name = parentDir;
+    }
+  }
+
+  let description = '';
+  let triggers = '';
+  let tags = '';
+  let bodyContent = normContent;
+
+  // Extract YAML frontmatter if present
+  const frontmatterMatch = normContent.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+  if (frontmatterMatch) {
+    const yamlStr = frontmatterMatch[1];
+    bodyContent = frontmatterMatch[2].trim();
+
+    const nameMatch = yamlStr.match(/^name:\s*(.+)$/m);
+    if (nameMatch) name = nameMatch[1].trim().replace(/^['"]|['"]$/g, '');
+
+    const descMatch = yamlStr.match(/^description:\s*(>|\|)?\s*\n?([\s\S]*?)(?=\n\w+:|$)/m);
+    if (descMatch) {
+      description = descMatch[2].trim().replace(/\n\s+/g, ' ');
+    }
+
+    const trigMatch = yamlStr.match(/^(?:triggers|trigger):\s*(.+)$/m);
+    if (trigMatch) triggers = trigMatch[1].trim();
+
+    const tagsMatch = yamlStr.match(/^tags:\s*(.+)$/m);
+    if (tagsMatch) tags = tagsMatch[1].trim();
+  }
+
+  if (!description) {
+    const firstHeader = bodyContent.match(/^#+\s+(.+)$/m);
+    if (firstHeader) {
+      description = firstHeader[1].trim();
+    } else {
+      const firstLine = bodyContent.split('\n').map(l => l.trim()).find(l => l.length > 0);
+      description = firstLine ? firstLine.slice(0, 120) : 'Agent Skill';
+    }
+  }
+
+  return {
+    name,
+    description,
+    triggers,
+    tags,
+    content: bodyContent
+  };
+}
+
 

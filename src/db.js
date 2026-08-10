@@ -92,12 +92,38 @@ export class CodeDatabase {
       );
     `);
 
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS skills (
+        name TEXT PRIMARY KEY,
+        path TEXT NOT NULL,
+        description TEXT,
+        triggers TEXT,
+        content TEXT NOT NULL,
+        tags TEXT,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS session_memories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_path TEXT,
+        symbol_name TEXT,
+        category TEXT DEFAULT 'note',
+        memory_text TEXT NOT NULL,
+        conversation_id TEXT,
+        created_at INTEGER NOT NULL
+      );
+    `);
+
     // Create indexes for fast queries
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_symbols_file_path ON symbols(file_path);`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_symbols_name ON symbols(name);`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_dependencies_from ON dependencies(from_file);`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_dependencies_symbol ON dependencies(symbol);`);
     this.db.exec(`CREATE INDEX IF NOT EXISTS idx_session_actions_timestamp ON session_actions(timestamp);`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_skills_name ON skills(name);`);
+    this.db.exec(`CREATE INDEX IF NOT EXISTS idx_session_memories_target ON session_memories(target_path, symbol_name);`);
   }
 
   saveFileContentFts(filePath, content) {
@@ -417,5 +443,75 @@ export class CodeDatabase {
       console.error('Failed to get compressed chunk:', err.message);
       return null;
     }
+  }
+
+  saveSkill(name, path, description, triggers = '', content = '', tags = '') {
+    const now = Date.now();
+    const stmt = this.db.prepare(`
+      INSERT INTO skills (name, path, description, triggers, content, tags, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET
+        path = excluded.path,
+        description = excluded.description,
+        triggers = excluded.triggers,
+        content = excluded.content,
+        tags = excluded.tags,
+        updated_at = excluded.updated_at;
+    `);
+    stmt.run(name, path, description, triggers, content, tags, now);
+  }
+
+  searchSkills(query) {
+    const q = `%${query}%`;
+    const stmt = this.db.prepare(`
+      SELECT name, path, description, triggers, tags, updated_at
+      FROM skills
+      WHERE name LIKE ? OR description LIKE ? OR triggers LIKE ? OR tags LIKE ? OR content LIKE ?
+      ORDER BY name ASC;
+    `);
+    return stmt.all(q, q, q, q, q);
+  }
+
+  getSkill(name) {
+    const stmt = this.db.prepare('SELECT * FROM skills WHERE name = ?;');
+    const rows = stmt.all(name);
+    return rows.length > 0 ? rows[0] : null;
+  }
+
+  getAllSkills() {
+    return this.db.prepare('SELECT name, path, description, triggers, tags FROM skills ORDER BY name ASC;').all();
+  }
+
+  addSessionMemory(targetPath = null, symbolName = null, category = 'note', memoryText = '', conversationId = null) {
+    const now = Date.now();
+    const stmt = this.db.prepare(`
+      INSERT INTO session_memories (target_path, symbol_name, category, memory_text, conversation_id, created_at)
+      VALUES (?, ?, ?, ?, ?, ?);
+    `);
+    stmt.run(targetPath, symbolName, category, memoryText, conversationId, now);
+  }
+
+  getSessionMemories(targetPath = null, symbolName = null, category = null, limit = 50) {
+    let query = 'SELECT * FROM session_memories WHERE 1=1';
+    const params = [];
+
+    if (targetPath) {
+      query += ' AND (target_path = ? OR target_path IS NULL)';
+      params.push(targetPath);
+    }
+    if (symbolName) {
+      query += ' AND (symbol_name = ? OR symbol_name IS NULL)';
+      params.push(symbolName);
+    }
+    if (category) {
+      query += ' AND category = ?';
+      params.push(category);
+    }
+
+    query += ' ORDER BY created_at DESC LIMIT ?';
+    params.push(limit);
+
+    const stmt = this.db.prepare(query);
+    return stmt.all(...params);
   }
 }

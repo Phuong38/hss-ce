@@ -6,6 +6,7 @@ import { runMcpServer } from './mcp-server.js';
 import { stripComments, generateSkeletonContent } from './parser.js';
 import { auditProject } from './auditor.js';
 import { packDiffContext } from './diff-packer.js';
+import { executeCodeDsl } from './dsl-engine.js';
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 
@@ -1642,6 +1643,104 @@ node src/cli.js mcp .
       break;
     }
 
+    case 'skills': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath);
+      const query = args[1] || '';
+      const skills = query ? db.searchSkills(query) : db.getAllSkills();
+      console.log(`\n=== INDEXED AGENT SKILLS (${skills.length}) ===\n`);
+      skills.forEach(s => {
+        console.log(`⚡ [SKILL: ${s.name}] (Path: ${s.path})`);
+        console.log(`   Description: ${s.description}`);
+        if (s.triggers) console.log(`   Triggers: ${s.triggers}`);
+        if (s.tags) console.log(`   Tags: ${s.tags}`);
+        console.log('');
+      });
+      break;
+    }
+
+    case 'skill': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const name = args[1];
+      if (!name) {
+        console.error('Skill name parameter is required.');
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath);
+      const skill = db.getSkill(name);
+      if (!skill) {
+        console.error(`Skill "${name}" not found.`);
+        process.exit(1);
+      }
+      console.log(`\n=== SKILL: ${skill.name} (${skill.path}) ===\n`);
+      console.log(skill.content);
+      break;
+    }
+
+    case 'dsl': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const scriptInput = args[1];
+      if (!scriptInput) {
+        console.error('DSL script content or file path is required.');
+        process.exit(1);
+      }
+      let script = scriptInput;
+      if (fs.existsSync(scriptInput)) {
+        script = fs.readFileSync(scriptInput, 'utf-8');
+      }
+      const db = new CodeDatabase(dbPath);
+      const res = executeCodeDsl(db, rootDir, script);
+      console.log(`\n=== CODE DSL EXECUTION RESULT ===\n`);
+      console.log(JSON.stringify(res, null, 2));
+      break;
+    }
+
+    case 'remember': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const target = args[1];
+      const text = args[2];
+      if (!text) {
+        console.error('Usage: hss-ce remember <path> <targetPath_or_symbol> <memoryText>');
+        process.exit(1);
+      }
+      const db = new CodeDatabase(dbPath);
+      const category = flags.category || 'note';
+      db.addSessionMemory(target.includes('.') || target.includes('/') ? target : null, target.includes('.') || target.includes('/') ? null : target, category, text);
+      console.log('✅ Session memory stored successfully.');
+      break;
+    }
+
+    case 'memories': {
+      if (!fs.existsSync(dbPath)) {
+        console.error(`Index not found at: ${dbPath}. Run "index" command first.`);
+        process.exit(1);
+      }
+      const target = args[1] || null;
+      const db = new CodeDatabase(dbPath);
+      const targetPath = target && (target.includes('.') || target.includes('/')) ? target : null;
+      const symbolName = target && !(target.includes('.') || target.includes('/')) ? target : null;
+      const memories = db.getSessionMemories(targetPath, symbolName, flags.category || null);
+      console.log(`\n=== STORED SESSION MEMORIES (${memories.length}) ===\n`);
+      memories.forEach(m => {
+        console.log(`🧠 [ID: ${m.id} | Category: ${m.category}] Target: ${m.target_path || m.symbol_name || 'Global'}`);
+        console.log(`   ${m.memory_text}`);
+        console.log(`   Created: ${new Date(m.created_at).toISOString()}\n`);
+      });
+      break;
+    }
+
     default:
       console.error(`Unknown command: ${command}`);
       printUsage();
@@ -1669,6 +1768,12 @@ Commands:
   search <path> <query>    Fuzzy search symbol names matching query pattern.
   search-code <path> <q>   Search text snippet/regex across indexed files.
                            Flags: --regex
+  skills <path> [query]    Search or list indexed agent skills & procedures.
+  skill <path> <name>      Print instructions for a specific skill.
+  dsl <path> <script>      Execute a Code-First DSL script against the index.
+  remember <path> <t> <m>  Store persistent session memory linked to file/symbol.
+                           Flags: --category=note|architecture|bugfix
+  memories <path> [target] Query stored agent session memories.
   graph <path>             Print Mermaid file dependency graph.
   doc <path>               Generate README.md documentation with Mermaid graph.
   pack <path>              Pack files into structured XML under a token budget.
